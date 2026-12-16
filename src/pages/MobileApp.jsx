@@ -183,7 +183,7 @@ export default function MobileApp({ dark, onToggleDark }) {
       width: '100%', height: '100%', background: 'var(--bg)',
       position: 'relative', overflow: 'hidden',
     }}>
-      <div style={{ position: 'absolute', top: 'env(safe-area-inset-top, 0px)', bottom: 0, left: 0, right: 0, overflowY: 'auto', overflowX: 'hidden' }}>
+      <div className="k-pantalla">
         <ErrorBoundary key={screen}>
           {content}
         </ErrorBoundary>

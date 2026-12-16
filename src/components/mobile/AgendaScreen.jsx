@@ -115,7 +115,7 @@ function MonthYearPicker({ year, month, onSelect, onClose }) {
           <div className="k-h2">{pickerYear}</div>
           <IconButton icon="chevron-right" label="Año siguiente" onClick={() => setPickerYear(y => y + 1)} />
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
           {MONTHS_SHORT.map((m, i) => {
             const isSelected = i === month && pickerYear === year
             const isToday    = i === today.getMonth() && pickerYear === today.getFullYear()
@@ -353,7 +353,7 @@ function AddEventModal({ initialDate, prefill, onSave, onClose }) {
       title="Nuevo evento"
       onClose={onClose}
       footer={
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 2fr)', gap: 8 }}>
           <Button variant="soft" size="lg" onClick={onClose}>Cancelar</Button>
           <Button size="lg" icon="check" onClick={handleSave} disabled={!canSave}>Guardar evento</Button>
         </div>
@@ -459,7 +459,7 @@ function AddEventModal({ initialDate, prefill, onSave, onClose }) {
       {/* ── Tipo ── */}
       <div style={block}>
         <Label>Tipo</Label>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
           {EVENT_TYPES.map(t => (
             <Chip key={t.id} selected={type === t.id} onClick={() => setType(t.id)}
               style={{ flexDirection: 'column', gap: 4, minHeight: 64, padding: '8px 4px', borderRadius: 'var(--r-md)', fontSize: 13 }}>
@@ -471,7 +471,7 @@ function AddEventModal({ initialDate, prefill, onSave, onClose }) {
       </div>
 
       {/* ── Fecha y hora ── */}
-      <div style={{ ...block, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+      <div style={{ ...block, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 10 }}>
         <div>
           <Label>Fecha</Label>
           <input type="date" className="k-input" value={dateVal} onChange={e => setDateVal(e.target.value)} />

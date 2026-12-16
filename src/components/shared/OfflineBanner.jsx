@@ -208,7 +208,7 @@ export default function OfflineBanner() {
     <div role="status" style={{
       // Etiqueta que no estorba: a lo ancho tapaba el botón de cerrar de las
       // hojas, justo cuando el vendedor está sin señal.
-      position: 'fixed', top: 'calc(4px + env(safe-area-inset-top, 0px))', left: '50%',
+      position: 'fixed', top: 'calc(4px + var(--sa-t))', left: '50%',
       transform: 'translateX(-50%)', zIndex: 99999, pointerEvents: 'none',
       background: cfg.bg,
       color: cfg.fg,

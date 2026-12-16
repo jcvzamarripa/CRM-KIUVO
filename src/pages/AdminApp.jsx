@@ -109,7 +109,7 @@ const RESPONSIVE_CSS = `
   .kiuvo-dark .admin-sidebar { background: #1A1A18; }
   @media (max-width: 1023px) {
     .kiuvo .admin-sidebar {
-      position: fixed; top: 0; left: 0; bottom: 0; z-index: 300;
+      position: fixed; top: var(--sa-t); left: var(--sa-l); bottom: calc(var(--sa-b) - var(--falta)); z-index: 300;
       transform: translateX(calc(-100% - 20px));
       box-shadow: var(--shadow-float);
     }
@@ -137,7 +137,7 @@ const RESPONSIVE_CSS = `
 
   /* ── Fondo al abrir el menú en pantallas chicas ── */
   .admin-backdrop {
-    display: none; position: fixed; inset: 0;
+    display: none; position: fixed; inset: 0 0 calc(-1 * var(--falta)) 0;
     background: rgba(0,0,0,0.5); z-index: 299;
   }
   @media (max-width: 1023px) { .admin-backdrop.visible { display: block; } }
@@ -271,6 +271,8 @@ export default function AdminApp({ dark, onToggleDark }) {
     <div className={`kiuvo${dark ? ' kiuvo-dark' : ''}`} style={{
       width: '100%', height: '100%', display: 'flex',
       background: 'var(--bg)', color: 'var(--fg)', overflow: 'hidden',
+      // Que el reloj y la muesca del iPhone no tapen el menú
+      padding: 'var(--sa-t) var(--sa-r) 0 var(--sa-l)',
     }}>
       <style>{RESPONSIVE_CSS}</style>
 

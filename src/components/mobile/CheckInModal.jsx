@@ -251,7 +251,7 @@ export default function CheckInModal({ onClose, onSaved, initialProspect = null,
       }
     >
       {/* Tipo */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 22 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginBottom: 22 }}>
         {TYPES.map(t => (
           <Chip key={t.id} selected={type === t.id} onClick={() => setType(t.id)}
             style={{ flexDirection: 'column', gap: 4, minHeight: 64, padding: '8px 4px', borderRadius: 'var(--r-md)', fontSize: 13 }}>
@@ -301,14 +301,14 @@ export default function CheckInModal({ onClose, onSaved, initialProspect = null,
         <>
           {/* Evidencia */}
           <Label>Evidencia</Label>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 22 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 10, marginBottom: 22 }}>
             <GpsTile gps={gps} selected={selected} onRetry={locate} />
             <PhotoTile photo={photo} onTake={takePhoto} />
           </div>
 
           {/* Resultado */}
           <Label>¿Qué pasó?</Label>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 22 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8, marginBottom: 22 }}>
             {OUTCOMES.map(o => (
               <Chip key={o.id} tall icon={o.icon} selected={outcome === o.id} onClick={() => chooseOutcome(o)}>
                 {o.label}

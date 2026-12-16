@@ -211,7 +211,7 @@ export default function ProfileScreen({ onBack }) {
 
       {saved && (
         <div style={{
-          position: 'fixed', bottom: 'calc(100px + env(safe-area-inset-bottom, 0px))', left: '50%', transform: 'translateX(-50%)',
+          position: 'fixed', bottom: 'calc(var(--piso) + var(--nav) + 20px - var(--falta))', left: '50%', transform: 'translateX(-50%)',
           background: 'var(--ink)', color: 'var(--on-ink)',
           padding: '12px 20px', borderRadius: 'var(--r-full)',
           fontSize: 14, fontWeight: 600, zIndex: 300, whiteSpace: 'nowrap',

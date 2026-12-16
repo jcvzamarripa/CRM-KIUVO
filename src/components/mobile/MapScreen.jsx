@@ -182,7 +182,7 @@ export default function MapScreen() {
       </div>
 
       {/* Map */}
-      <div style={{ margin: '0 14px', height: 400, borderRadius: 'var(--r-xl)', overflow: 'hidden', position: 'relative', zIndex: 0, background: 'var(--surface)' }}>
+      <div style={{ margin: '0 14px', height: 'clamp(180px, 48vh, 600px)', borderRadius: 'var(--r-xl)', overflow: 'hidden', position: 'relative', zIndex: 0, background: 'var(--surface)' }}>
         <MapView prospects={prospects} routeProspects={routeProspects} />
         {prospects.length === 0 && !loading && (
           <div style={{ position: 'absolute', inset: 0, zIndex: 1000, background: 'var(--surface)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

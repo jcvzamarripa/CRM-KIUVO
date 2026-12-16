@@ -223,11 +223,11 @@ function DayCard({ dash }) {
 function StatTiles({ dash, onOpenKanban }) {
   const tiles = [
     { v: fmt(dash.todaySold), l: 'Vendido hoy' },
-    { v: dash.todayQuotes, l: 'Cotizaciones hoy' },
-    { v: dash.paraHoy, l: 'Por atender hoy', onClick: () => onOpenKanban('hoy'), alert: dash.paraHoy > 0 },
+    { v: dash.todayQuotes, l: 'Cotizaciones' },
+    { v: dash.paraHoy, l: 'Por atender', onClick: () => onOpenKanban('hoy'), alert: dash.paraHoy > 0 },
   ]
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr 1fr', gap: 10 }}>
+    <div className="k-tiles">
       {tiles.map(t => {
         const Tag = t.onClick ? 'button' : 'div'
         return (
@@ -383,7 +383,7 @@ function QuickActions({ onNewProspect, onQuote, onWhatsApp, onActivity }) {
     { label: 'Llamada',         icon: 'phone',          onClick: onActivity },
   ]
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
       {actions.map(a => (
         <button key={a.label} onClick={a.onClick} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: '4px 0' }}>
           <span className="k-iconbtn k-iconbtn--lg"><Icon name={a.icon} size={24} /></span>

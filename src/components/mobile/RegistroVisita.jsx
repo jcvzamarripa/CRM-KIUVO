@@ -301,14 +301,14 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
       ) : (
         <>
           {!corrige && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 22 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 10, marginBottom: 22 }}>
               <PhotoTile photo={photo} onTake={tomarFoto} />
               <GpsTile gps={gps} selected={{ dist }} onRetry={ubicar} />
             </div>
           )}
 
           <Label>¿Qué sigue?</Label>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 22 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8, marginBottom: 22 }}>
             {RESULTADOS.map(r => (
               <Chip key={r.id} tall icon={r.icon} selected={outcome === r.id} onClick={() => elegir(r.id)}
                 style={{ fontSize: 15, fontWeight: 600 }}>{r.accion}</Chip>

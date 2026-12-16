@@ -44,7 +44,7 @@ const urlComoLlegar = (lat, lng) =>
 // ─── El mapa de la ruta ──────────────────────────────────────────────────────
 // Leaflet a mano, igual que en MapScreen: la versión para React 18 choca
 // con el montaje doble del modo estricto.
-function MapaDeRuta({ paradas, onTocar, alto = 300, miPos, destino }) {
+function MapaDeRuta({ paradas, onTocar, alto = '300px', miPos, destino }) {
   const contRef  = useRef(null)
   const mapRef   = useRef(null)
   const LfRef    = useRef(null)
@@ -296,7 +296,7 @@ export default function RouteScreen() {
           <div style={{ padding: '0 14px 12px' }}>
             <MapaDeRuta
               paradas={paradas}
-              alto={mapaGrande ? 520 : 260}
+              alto={mapaGrande ? 'clamp(180px, 62vh, 640px)' : 'clamp(160px, 31vh, 420px)'}
               onTocar={setAbierta}
               miPos={miPos}
               destino={destino}
@@ -445,8 +445,8 @@ export default function RouteScreen() {
       {ruta && siguiente && !abierta && (
         <Flotante>
         <div style={{
-          position: 'absolute', left: 10, right: 10, zIndex: 9,
-          bottom: 'calc(86px + env(safe-area-inset-bottom, 0px))',
+          position: 'absolute', left: 10, right: 10, zIndex: 9, maxWidth: 560, margin: '0 auto',
+          bottom: 'calc(var(--piso) + var(--nav) + 10px)',
           background: 'var(--surface)', borderRadius: 'var(--r-lg)',
           boxShadow: 'var(--shadow-float)', padding: '10px 12px',
           display: 'flex', alignItems: 'center', gap: 10,

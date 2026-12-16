@@ -65,11 +65,25 @@ html, body, #root {
 
 /* Pegado a la pantalla real: 100vh deja un hueco abajo en iPhone y esconde la
    barra en el navegador */
-.marco { position: fixed; inset: 0; }
+.marco { position: fixed; inset: 0 0 calc(-1 * var(--falta)) 0; }
+
+/* Márgenes del equipo (reloj, barra de inicio, muesca de lado).
+   --falta la mide src/lib/pantalla.js; --piso es lo que se separa la barra de abajo. */
+:root {
+  --sa-t: env(safe-area-inset-top, 0px);
+  --sa-b: env(safe-area-inset-bottom, 0px);
+  --sa-l: env(safe-area-inset-left, 0px);
+  --sa-r: env(safe-area-inset-right, 0px);
+  --falta: 0px;
+  --piso: max(10px, calc(var(--sa-b) - 10px));
+  --nav: 66px;
+}
+@media (max-height: 480px) and (min-width: 560px) { :root { --nav: 52px; } }
 
 /* Login page */
 .login-page {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;

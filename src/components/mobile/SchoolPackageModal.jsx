@@ -114,14 +114,14 @@ export default function SchoolPackageModal({ onClose, onAdd }) {
       />
 
       <Label>Equipo (tablet + lector)</Label>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 22 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8, marginBottom: 22 }}>
         {[[true, 'Incluir equipo'], [false, 'Sin equipo']].map(([v, label]) => (
           <Chip key={String(v)} selected={withEquip === v} onClick={() => setWithEquip(v)}>{label}</Chip>
         ))}
       </div>
 
       <Label>Cómo se presenta a la escuela</Label>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 22 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8, marginBottom: 22 }}>
         {[
           ['itemized', 'Desglosado', 'Cada concepto por separado'],
           ['blended',  'Por alumno', 'Un solo precio unitario'],
@@ -223,7 +223,7 @@ export default function SchoolPackageModal({ onClose, onAdd }) {
           {showParams ? 'Ocultar precios base' : 'Ajustar precios base'}
         </Button>
         {showParams && (
-          <Card style={{ marginTop: 10, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <Card style={{ marginTop: 10, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 12 }}>
             {paramField('Credencial', 'credentialPrice', '$')}
             {paramField('Software / alumno', 'softwarePerStudent', '$')}
             {paramField('Escalón desde', 'credentialTierQty', 'cred.')}
