@@ -1,14 +1,11 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
-import { cuidarPantalla } from './lib/pantalla'
 import './styles/fonts.css'
 import './styles/tokens.css'
 import './styles/global.css'
 import './styles/ui.css'
 import 'leaflet/dist/leaflet.css'
-
-cuidarPantalla()
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

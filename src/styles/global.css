@@ -63,18 +63,27 @@ html, body, #root {
 .kiuvo *::-webkit-scrollbar { display: none; }
 .kiuvo * { scrollbar-width: none; }
 
-/* Pegado a la pantalla real: 100vh deja un hueco abajo en iPhone y esconde la
-   barra en el navegador */
-.marco { position: fixed; inset: 0 0 calc(-1 * var(--falta)) 0; }
+/* Se toca como app, no como página: sin destello, sin zoom por doble toque,
+   sin seleccionar texto por accidente y sin jalar la página entera */
+html, body { overscroll-behavior: none; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.kiuvo { -webkit-tap-highlight-color: transparent; }
+.kiuvo button, .kiuvo a, .kiuvo [role=button] { touch-action: manipulation; }
+#marco-vendedor { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#marco-vendedor input, #marco-vendedor textarea, #marco-vendedor [contenteditable] { -webkit-user-select: text; user-select: text; }
+
+/* En el navegador, pegado a lo visible: 100vh escondería la barra de abajo.
+   Instalada se usa 100vh. No poner viewport-fit=cover en index.html: en iPhone
+   la ventana queda más corta que la pantalla y la barra sale flotando o cortada. */
+.marco { position: fixed; inset: 0; }
+@media (display-mode: standalone) { .marco { position: static; height: 100vh; } }
 
 /* Márgenes del equipo (reloj, barra de inicio, muesca de lado).
-   --falta la mide src/lib/pantalla.js; --piso es lo que se separa la barra de abajo. */
+   --piso es lo que se separa la barra de abajo. */
 :root {
   --sa-t: env(safe-area-inset-top, 0px);
   --sa-b: env(safe-area-inset-bottom, 0px);
   --sa-l: env(safe-area-inset-left, 0px);
   --sa-r: env(safe-area-inset-right, 0px);
-  --falta: 0px;
   --piso: max(10px, calc(var(--sa-b) - 10px));
   --nav: 66px;
 }

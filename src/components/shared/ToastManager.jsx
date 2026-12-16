@@ -24,7 +24,7 @@ export default function ToastManager() {
       `}</style>
       <div style={{
         position: 'fixed',
-        bottom: 'calc(var(--piso) + var(--nav) + 20px - var(--falta))',   /* sobre la nav flotante */
+        bottom: 'calc(var(--piso) + var(--nav) + 20px)',   /* sobre la nav flotante */
         left: '50%',
         transform: 'translateX(-50%)',
         zIndex: 99997,

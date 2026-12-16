@@ -1,8 +1,9 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react'
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react'
 import { useNotifications } from '../hooks/useNotifications'
 import { useGoogleCalendar } from '../hooks/useGoogleCalendar'
 import ErrorBoundary from '../components/shared/ErrorBoundary'
 import BottomNav from '../components/mobile/BottomNav'
+import { useBotonAtras } from '../hooks/useBotonAtras'
 import Dashboard from '../components/mobile/Dashboard'
 import Kanban, { embudoGuardado } from '../components/mobile/Kanban'
 import CheckInModal from '../components/mobile/CheckInModal'
@@ -69,6 +70,11 @@ export default function MobileApp({ dark, onToggleDark }) {
   const [kanbanJump, setKanbanJump] = useState(null)
   const [showReactivador, setShowReactivador] = useState(false)
   const [masSubScreen,   setMasSubScreen]   = useState(null)  // null | 'perfil' | 'cotizaciones'
+  const pantallaRef = useRef(null)
+  useBotonAtras(screen === 'inicio', () => {
+    if (masSubScreen) setMasSubScreen(null)
+    else setScreen('inicio')
+  })
   const { user, profile, signOut } = useAuth()
   const { addToast } = useToast()
   const notifications = useNotifications()
@@ -183,14 +189,18 @@ export default function MobileApp({ dark, onToggleDark }) {
       width: '100%', height: '100%', background: 'var(--bg)',
       position: 'relative', overflow: 'hidden',
     }}>
-      <div className="k-pantalla">
+      <div className="k-pantalla" ref={pantallaRef}>
         <ErrorBoundary key={screen}>
           {content}
         </ErrorBoundary>
       </div>
       <BottomNav
         active={screen}
-        onChange={id => { setMasSubScreen(null); setScreen(id) }}
+        onChange={id => {
+          // Tocar la pestaña en la que ya estás sube hasta arriba
+          if (id === screen && !masSubScreen) pantallaRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+          setMasSubScreen(null); setScreen(id)
+        }}
         onCheckIn={() => setEligiendo(true)}
       />
       {llamada && (

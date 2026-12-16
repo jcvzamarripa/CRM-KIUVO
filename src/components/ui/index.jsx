@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import Icon from '../shared/Icon'
 
 const cx = (...parts) => parts.filter(Boolean).join(' ')
@@ -71,11 +71,41 @@ export function Label({ children, style }) {
 }
 
 export function Sheet({ title, onClose, full, footer, children }) {
+  const hoja = useRef(null)
+  const inicio = useRef(null)
+
+  // Se baja con el dedo desde el encabezado, como en una app nativa
+  const bajar = {
+    onPointerDown: e => {
+      if (e.target.closest('button')) return
+      inicio.current = e.clientY
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+    },
+    onPointerMove: e => {
+      if (inicio.current == null) return
+      hoja.current.style.transition = 'none'
+      hoja.current.style.transform = `translateY(${Math.max(0, e.clientY - inicio.current)}px)`
+    },
+    onPointerUp: e => {
+      if (inicio.current == null) return
+      const cuanto = e.clientY - inicio.current
+      soltar()
+      if (cuanto > 110) onClose?.()
+    },
+    onPointerCancel: () => soltar(),
+  }
+  function soltar() {
+    inicio.current = null
+    if (!hoja.current) return
+    hoja.current.style.transition = 'transform 0.2s ease'
+    hoja.current.style.transform = ''
+  }
+
   return (
     <>
       <div className="k-sheet__backdrop" onClick={onClose} />
-      <div className={cx('k-sheet', full && 'k-sheet--full')} role="dialog" aria-modal="true" aria-label={title}>
-        <div className="k-sheet__head">
+      <div ref={hoja} className={cx('k-sheet', full && 'k-sheet--full')} role="dialog" aria-modal="true" aria-label={title}>
+        <div className="k-sheet__head k-sheet__head--jalar" {...bajar}>
           <div className="k-sheet__title">{title}</div>
           <IconButton icon="x" label="Cerrar" variant="soft" onClick={onClose} />
         </div>

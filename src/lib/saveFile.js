@@ -64,7 +64,7 @@ function askForTap(file, filename) {
     root.setAttribute('role', 'dialog')
     root.setAttribute('aria-label', 'Archivo listo')
     root.style.cssText = [
-      'position:fixed', 'inset:0 0 calc(-1 * var(--falta, 0px)) 0', 'z-index:2147483000',
+      'position:fixed', 'inset:0', 'z-index:2147483000',
       'background:rgba(0,0,0,0.45)',
       'display:flex', 'align-items:flex-end', 'justify-content:center',
       'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif',
