@@ -94,14 +94,14 @@ export function useTerritory() {
     return { resumen: data || [] }
   }, [])
 
-  /** Primer día, de hoy en adelante, en que ese vendedor no tiene ruta. Domingos no. */
+  /** Primer día, de mañana en adelante (hoy solo si se elige a mano), en que ese vendedor no tiene ruta. Domingos no. */
   const primerDiaLibre = useCallback(async sellerId => {
     const { data } = await supabase
       .from('routes').select('date')
       .eq('seller_id', sellerId).in('status', ['pendiente', 'en_curso'])
       .gte('date', localDateStr())
     const ocupados = new Set((data || []).map(r => r.date))
-    let d = new Date()
+    let d = addDays(1)
     while (d.getDay() === 0 || ocupados.has(localDateStr(d))) d = addDays(1, d)
     return localDateStr(d)
   }, [])

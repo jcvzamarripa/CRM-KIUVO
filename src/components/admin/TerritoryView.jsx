@@ -57,7 +57,7 @@ const LAYOUT_CSS = `
     box-shadow: var(--shadow-float);
   }
   .tv-stats { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--fg-secondary); }
-  .tv-assign { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 12px; }
+  .tv-assign { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 10px 12px 12px; }
   @media (max-width: 1000px) {
     .tv-toolbar { padding: 12px; }
     .tv-body { flex-direction: column; padding: 0 12px 12px; overflow-y: auto; }
@@ -368,7 +368,7 @@ export default function TerritoryView() {
   async function handleAsignarRuta(r, sellerId, dia) {
     setGuardando(r.id)
     // Cada ruta cae en el siguiente día libre de ese vendedor: la primera que
-    // le asignas es la de hoy, la segunda la de mañana
+    // le asignas es la de mañana, la segunda la del día después
     const fecha = dia || (sellerId ? await primerDiaLibre(sellerId) : r.fecha)
     const { error: err } = await asignarRuta(r.id, sellerId, fecha)
     setGuardando(null)
@@ -442,7 +442,7 @@ export default function TerritoryView() {
               </>
             ) : (
               <Pill tone={diasDe(sector.objetivo) > 7 ? 'coral' : undefined}>
-                {diasDe(sector.objetivo - sector.visitados)} jornadas de {CONTACTOS_DIA} puertas
+                {diasDe(sector.objetivo - sector.visitados)} rutas de unas {CONTACTOS_DIA} puertas
               </Pill>
             )}
             <div style={{ flex: 1 }} />
@@ -635,7 +635,7 @@ export default function TerritoryView() {
                 rutas.length === 0 ? (
                   <Empty icon="navigation">
                     Este sector no tiene rutas todavía. Dale a "Generar rutas"
-                    y se parte en jornadas de {CONTACTOS_DIA} puertas.
+                    y se parte en rutas de unas {CONTACTOS_DIA} puertas, cada una para una persona.
                   </Empty>
                 ) : rutas.map(r => {
                   const t = TURNOS[r.turno]
@@ -664,9 +664,11 @@ export default function TerritoryView() {
                       {/* El vendedor se asigna a la RUTA, no al sector: así
                           caben dos personas en el mismo sector el mismo día */}
                       <div className="tv-assign">
-                        <input type="date" className="k-input k-input--sm k-input--pill" aria-label="Día de la ruta"
+                        {/* Sin vendedor no hay fecha: se pone sola en su próximo día libre */}
+                        {!v && <span style={{ fontSize: 12.5, color: 'var(--fg-secondary)' }}>¿Quién la hace?</span>}
+                        {v && <input type="date" className="k-input k-input--sm k-input--pill" aria-label="Día de la ruta"
                           value={r.fecha < localDateStr() ? localDateStr() : r.fecha} min={localDateStr()} style={{ width: 'auto' }}
-                          onChange={e => e.target.value && handleAsignarRuta(r, r.seller_id, e.target.value)} />
+                          onChange={e => e.target.value && handleAsignarRuta(r, r.seller_id, e.target.value)} />}
                         {sellers.filter(sv => sv.enCampo || sv.id === r.seller_id).map(sv => (
                           <Button
                             key={sv.id}
@@ -790,7 +792,7 @@ export default function TerritoryView() {
               fontSize: 12.5, color: 'var(--fg-secondary)', flexShrink: 0,
             }}>
               <b>{sectorSel.code}</b> son {num(sectorSel.objetivo)} negocios.
-              A {CONTACTOS_DIA} puertas diarias son {diasDe(sectorSel.objetivo)} jornadas:
+              Cada ruta es el día de una persona, unas {CONTACTOS_DIA} puertas:
               {' '}{Math.ceil(diasDe(sectorSel.objetivo) / Math.max(1, enCampo.length))} días
               con {enCampo.length} {enCampo.length === 1 ? 'vendedor' : 'vendedores'} en campo.
             </div>
