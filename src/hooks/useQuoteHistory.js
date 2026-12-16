@@ -21,7 +21,7 @@ export function useQuoteHistory({ sellerId = null, limit = 200 } = {}) {
       .from('quotes')
       .select(`
         id, status, total, notes, created_at, pdf_path, quote_number, iva, payment_method,
-        prospect:prospects ( name ),
+        prospect:prospects ( name, contact, phone ),
         seller:profiles ( full_name, initials, avatar_color ),
         items:quote_items ( id )
       `)
@@ -50,6 +50,8 @@ export function useQuoteHistory({ sellerId = null, limit = 200 } = {}) {
       createdAt:    r.created_at,
       dateStr:      new Date(r.created_at).toLocaleDateString('es-MX'),
       prospectName: r.prospect?.name || r.notes || 'Sin prospecto',
+      contacto:     r.prospect?.contact || '',
+      telefono:     r.prospect?.phone || '',
       sellerName:   r.seller?.full_name   || '—',
       sellerInit:   r.seller?.initials    || '?',
       sellerColor:  r.seller?.avatar_color || '#888',

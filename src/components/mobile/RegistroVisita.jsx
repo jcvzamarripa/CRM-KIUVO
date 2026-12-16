@@ -87,6 +87,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   const [result,   setResult]   = useState(null)
   const [abre,     setAbre]     = useState(null)
   const urlRef = useRef(null)
+  const llegadaRef = useRef(null)   // la primera foto marca la llegada: de ahí sale el tiempo de ruta
   const detalleRef = useRef(null)
 
   function ubicar() {
@@ -109,6 +110,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   async function tomarFoto() {
     const file = await pickPhoto()
     if (!file) return
+    llegadaRef.current ||= new Date().toISOString()
     const blob = await compressImage(file)
     if (urlRef.current) URL.revokeObjectURL(urlRef.current)
     urlRef.current = URL.createObjectURL(blob)
@@ -156,6 +158,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
       lat:         here?.lat ?? null,
       lng:         here?.lng ?? null,
       accuracy_m:  here?.accuracy ?? null,
+      arrived_at:  llegadaRef.current,
       created_at:  new Date().toISOString(),
     }
     const envio = { payload, sellerId: user.id, photoBlob: photo?.blob ?? null }

@@ -5,6 +5,7 @@ import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import { localDateStr, addDays, relativeDay } from '../../lib/dates'
 import { fmtDistance } from '../../lib/geo'
+import TiemposRuta, { duracion } from './TiemposRuta'
 
 const DEFAULT_DAILY = { visitas: 40, prospectos: 10 }
 const LATE_SYNC_MIN = 30
@@ -41,17 +42,17 @@ function dayBounds(dateStr) {
 
 // ── Datos del día ─────────────────────────────────────────────────
 function useFieldDay(dateStr) {
-  const [state, setState] = useState({ sellers: [], visits: [], tasks: [], photos: {}, loading: true, error: null })
+  const [state, setState] = useState({ sellers: [], visits: [], tasks: [], rutas: [], tiempos: [], photos: {}, loading: true, error: null })
 
   const load = useCallback(async () => {
     if (!supabase) { setState(s => ({ ...s, loading: false })); return }
     const { from, to } = dayBounds(dateStr)
 
-    const [profilesRes, goalsRes, visitsRes, prospectsRes, quotesRes, tasksRes, rutasRes] = await Promise.all([
+    const [profilesRes, goalsRes, visitsRes, prospectsRes, quotesRes, tasksRes, rutasRes, tiemposRes] = await Promise.all([
       supabase.from('profiles').select('id, full_name, initials, avatar_color, role, en_campo').order('full_name'),
       supabase.from('seller_goals').select('seller_id, goal_visitas, goal_prospectos').eq('period', 'Día'),
       supabase.from('visits')
-        .select('id, seller_id, kind, lat, lng, accuracy_m, distance_m, photo_path, outcome, loss_reason, verification, notes, created_at, synced_at, prospect:prospects ( id, name, address ), business:businesses ( name, street, ext_num )')
+        .select('id, seller_id, kind, lat, lng, accuracy_m, distance_m, photo_path, outcome, loss_reason, verification, notes, arrived_at, created_at, synced_at, prospect:prospects ( id, name, address ), business:businesses ( name, street, ext_num )')
         .gte('created_at', from).lt('created_at', to)
         .order('created_at', { ascending: true }),
       supabase.from('prospects').select('owner_id').gte('created_at', from).lt('created_at', to),
@@ -61,8 +62,10 @@ function useFieldDay(dateStr) {
         .lte('due_date', dateStr)
         .or(`done_at.is.null,done_at.gte.${from}`)
         .order('due_date', { ascending: true }),
-      supabase.from('v_rutas').select('seller_id, titulo, sector_code, turno, paradas, hechas, reserva')
+      supabase.from('v_rutas').select('id, seller_id, titulo, sector_code, turno, paradas, hechas, reserva')
         .eq('fecha', dateStr).neq('status', 'cancelada').not('seller_id', 'is', null),
+      supabase.from('v_tiempos_ruta').select('*')
+        .gte('fin', localDateStr(addDays(-30, new Date(from)))),
     ])
 
     const error = profilesRes.error || visitsRes.error
@@ -76,6 +79,15 @@ function useFieldDay(dateStr) {
         address: [v.business.street, v.business.ext_num].filter(Boolean).join(' '),
       }),
     }))
+    // Intervalos: cuánto tardó en llegar desde el negocio anterior y cuánto en la puerta
+    const anterior = {}
+    visits.filter(isVisit).forEach(v => {
+      const llegada = v.arrived_at || v.created_at
+      const prev = anterior[v.seller_id]
+      if (prev) v.enLlegar = Math.max(0, (new Date(llegada) - new Date(prev)) / 60000)
+      if (v.arrived_at) v.enPuerta = Math.max(0, (new Date(v.created_at) - new Date(v.arrived_at)) / 60000)
+      anterior[v.seller_id] = v.created_at
+    })
     const goals = Object.fromEntries((goalsRes.data || []).map(g => [g.seller_id, g]))
     const countBy = (rows, key) => (rows || []).reduce((m, r) => { m[r[key]] = (m[r[key]] || 0) + 1; return m }, {})
     const newBy = countBy(prospectsRes.data, 'owner_id')
@@ -118,7 +130,7 @@ function useFieldDay(dateStr) {
       photos = Object.fromEntries((data || []).filter(d => d.signedUrl).map(d => [d.path, d.signedUrl]))
     }
 
-    setState({ sellers, visits, tasks, photos, loading: false, error: null })
+    setState({ sellers, visits, tasks, rutas, tiempos: tiemposRes.data || [], photos, loading: false, error: null })
   }, [dateStr])
 
   useEffect(() => {
@@ -282,6 +294,12 @@ function VisitCard({ v, seller, photoUrl, highlighted, onPhoto, innerRef }) {
         <div style={{ fontSize: 13, color: 'var(--fg-secondary)', marginTop: 1 }}>
           {seller?.name}{v.prospect?.address ? ` · ${v.prospect.address}` : ''}
         </div>
+        {(v.enPuerta != null || v.enLlegar != null) && (
+          <div style={{ fontSize: 13, color: 'var(--fg-secondary)', marginTop: 2 }}>
+            {[v.enLlegar != null && `${duracion(v.enLlegar)} desde el anterior`,
+              v.enPuerta != null && `${duracion(v.enPuerta)} en la puerta`].filter(Boolean).join(' · ')}
+          </div>
+        )}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
           {isVisit(v)
             ? <Pill tone={verdict?.tone || 'coral'} icon={verdict?.flagged === false ? 'map-pin-check' : 'alert-triangle'}>
@@ -354,7 +372,7 @@ export default function SupervisionView() {
   const [picked, setPicked] = useState(null)
   const [photo, setPhoto] = useState(null)
   const [assigning, setAssigning] = useState(false)
-  const { sellers, visits, tasks, photos, loading, error, reload } = useFieldDay(dateStr)
+  const { sellers, visits, tasks, rutas, tiempos, photos, loading, error, reload } = useFieldDay(dateStr)
   const cardRefs = useRef({})
 
   const isToday = dateStr === localDateStr()
@@ -413,6 +431,8 @@ export default function SupervisionView() {
         <Tile tone="accent" value={loading ? '–' : (total ? `${Math.round((verified / total) * 100)}%` : '—')} label="Verificadas" sub={`${verified} de ${total}`} />
         <Tile tone={flagged ? 'lilac' : undefined} value={loading ? '–' : flagged} label="Con alerta" sub="Lejos, sin ubicación o sin foto" />
       </div>
+
+      {!loading && <TiemposRuta tiempos={tiempos} rutas={rutas} sellersById={sellersById} dateStr={dateStr} sellerId={sellerId} />}
 
       <div className="sv-grid">
         {/* Vendedores */}

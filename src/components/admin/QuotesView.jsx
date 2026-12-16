@@ -5,7 +5,7 @@ import { Button, IconButton, Card, Pill, Chip, Label, Segmented, Field, Avatar, 
 import { useSellers } from '../../hooks/useSellers'
 import { useAdminProspects } from '../../hooks/useAdminProspects'
 import { useProducts } from '../../hooks/useProducts'
-import { rules } from '../../lib/validation'
+import { telefono10 } from '../../lib/siguiente'
 import { supabase } from '../../lib/supabase'
 import { useQuoteHistory } from '../../hooks/useQuoteHistory'
 import { QuotePDFDoc } from '../../lib/quotePDF'
@@ -22,6 +22,21 @@ const STATUS = {
 const fmt = n => '$' + n.toLocaleString('es-MX')
 const sellerName  = (sellers, init) => sellers.find(s => s.init === init)?.name  || init
 const sellerColor = (sellers, init) => sellers.find(s => s.init === init)?.color
+
+/** WhatsApp con el mensaje escrito; sin número guardado, deja escoger el chat. */
+function enlaceWhatsApp({ telefono, contacto, seller_full_name, productos, total, conIva }) {
+  const tel = telefono10(telefono)
+  const texto = [
+    `Hola${contacto ? ` ${contacto}` : ''}, le escribimos de KIUVO. Le compartimos su cotización:`,
+    '',
+    ...productos.map(i => `• ${i.qty} × ${i.name}`),
+    '',
+    `*Total: ${fmt(total)}*${conIva ? ' (IVA incluido)' : ''}`,
+    '',
+    `Le atiende ${seller_full_name}. La cotización tiene vigencia de 15 días.`,
+  ].join('\n')
+  return `https://wa.me/${tel ? `52${tel}` : ''}?text=${encodeURIComponent(texto)}`
+}
 
 // ─── QtyInput: allows free typing; commits on blur ───────────────────────────
 function QtyInput({ qty, onChange, style }) {
@@ -49,12 +64,13 @@ function QtyInput({ qty, onChange, style }) {
 }
 
 // ─── New Quote Panel ──────────────────────────────────────────────────────────
-function NewQuotePanel({ onClose, onSave, nextId, sellers = [], prospects = [], products = [] }) {
-  const [prospect,    setProspect]    = useState('')
+function NewQuotePanel({ onClose, onSave, sellers = [], prospects = [], products = [] }) {
+  const [prospectId,  setProspectId]  = useState('')
+  const [guardando,   setGuardando]   = useState(null)   // 'draft' | 'sent'
+  const [error,       setError]       = useState('')
+  const prospect = prospects.find(p => p.id === prospectId)
   const [seller,      setSeller]      = useState(sellers[0]?.init || '')
   const [items,       setItems]       = useState([])
-  const [daysValid,   setDaysValid]   = useState('15')
-  const [daysError,   setDaysError]   = useState(null)
   const [notes,       setNotes]       = useState('')
   const [conIva,      setConIva]      = useState(false)   // solo con tarjeta o terminal
   const [search,      setSearch]      = useState('')
@@ -103,25 +119,64 @@ function NewQuotePanel({ onClose, onSave, nextId, sellers = [], prospects = [], 
   const iva      = conIva ? Math.round(subtotal * 16) / 100 : 0
   const total    = Math.round((subtotal + iva) * 100) / 100
 
-  const canSave  = prospect.trim() !== '' && items.length > 0
+  const vendedor = sellers.find(s => s.init === seller)
+  const canSave  = !!prospect && !!vendedor && items.length > 0 && !guardando
 
-  function handleSave(status) {
+  function elegirProspecto(id) {
+    setProspectId(id)
+    const suyo = sellers.find(s => s.id === prospects.find(p => p.id === id)?.owner_id)
+    if (suyo) setSeller(suyo.init)
+  }
+
+  async function handleSave(status) {
     if (!canSave) return
-    const daysErr = rules.numRange(daysValid, 1, 365, 'Días de vigencia')
-    if (daysErr) { setDaysError(daysErr); return }
-    setDaysError(null)
-    const days = parseInt(daysValid) || 15
-    onSave({
-      id:       nextId,
-      prospect: prospect.trim(),
-      seller,
-      status,
-      total,
-      items:    items.length,
-      created:  'Hoy',
-      due:      `En ${days} días`,
-    })
-    onClose()
+    setGuardando(status); setError('')
+    // La ventana se abre pegada al clic; después de esperar, el navegador la bloquearía
+    const ventana = status === 'sent' ? window.open('', '_blank') : null
+    try {
+      const id = crypto.randomUUID()
+      const { data: ultimo } = await supabase.from('quotes').select('quote_number')
+        .eq('seller_id', vendedor.id).not('quote_number', 'is', null)
+        .order('quote_number', { ascending: false }).limit(1).maybeSingle()
+
+      const { error: qErr } = await supabase.from('quotes').insert({
+        id, prospect_id: prospect.id, seller_id: vendedor.id, status: 'draft', total, iva,
+        quote_number: (ultimo?.quote_number ?? 0) + 1,
+        payment_method: conIva ? 'Tarjeta / terminal' : 'Efectivo',
+        notes: notes.trim() || null,
+      })
+      if (qErr) throw qErr
+
+      const { error: iErr } = await supabase.from('quote_items').insert(items.map(i => ({
+        quote_id: id, product_name: i.name, sku: i.sku ?? null, unit: i.unit ?? null,
+        quantity: i.qty, unit_price: i.price, discount_pct: 0,
+      })))
+      if (iErr) {
+        await supabase.from('quotes').delete().eq('id', id)   // sin productos no sirve
+        throw iErr
+      }
+
+      if (prospect.archivado) {
+        const { error: pErr } = await supabase.from('prospects')
+          .update({ archived_at: null, owner_id: vendedor.id }).eq('id', prospect.id)
+        if (pErr) throw pErr
+      }
+      // Al pasar a enviada, la base mueve el embudo del vendedor
+      if (status === 'sent') {
+        const { error: sErr } = await supabase.from('quotes').update({ status: 'sent' }).eq('id', id)
+        if (sErr) throw sErr
+        if (ventana) ventana.location.href = enlaceWhatsApp({
+          telefono: prospect.phone, contacto: prospect.contact === prospect.name ? '' : prospect.contact,
+          seller_full_name: vendedor.name, productos: items, total, conIva,
+        })
+      }
+      onSave(id)
+      onClose()
+    } catch (e) {
+      ventana?.close()
+      setError(`No se pudo guardar: ${e.message}`)
+      setGuardando(null)
+    }
   }
 
   return (
@@ -136,7 +191,7 @@ function NewQuotePanel({ onClose, onSave, nextId, sellers = [], prospects = [], 
       <div style={{ padding: '18px 20px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
         <div>
           <div className="k-h2">Nueva cotización</div>
-          <div className="k-dim" style={{ fontSize: 12, marginTop: 2 }}>{nextId}</div>
+          <div className="k-dim" style={{ fontSize: 12, marginTop: 2 }}>Vigencia de 15 días</div>
         </div>
         <IconButton icon="x" label="Cerrar" variant="soft" onClick={onClose} />
       </div>
@@ -146,22 +201,36 @@ function NewQuotePanel({ onClose, onSave, nextId, sellers = [], prospects = [], 
 
         {/* Prospect */}
         <Field label="Prospecto / cliente">
-          <select className="k-input" value={prospect} onChange={e => setProspect(e.target.value)}>
+          <select className="k-input" value={prospectId} onChange={e => elegirProspecto(e.target.value)}>
             <option value="">— Seleccionar prospecto —</option>
-            {prospects.map(p => <option key={p.id} value={p.name}>{p.name}</option>)}
+            {[['Nuevos', false], ['Anteriores', true]].map(([titulo, arch]) => {
+              const grupo = prospects.filter(p => p.archivado === arch)
+              return grupo.length > 0 && (
+                <optgroup key={titulo} label={titulo}>
+                  {grupo.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </optgroup>
+              )
+            })}
           </select>
         </Field>
 
         {/* Seller */}
         <Label>Vendedor</Label>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 18 }}>
-          {sellers.map(s => (
+          {/* Un prospecto nuevo ya tiene dueño; uno anterior se le puede pasar a quien sea */}
+          {sellers.filter(s => !prospect || prospect.archivado || s.id === prospect.owner_id).map(s => (
             <Chip key={s.init} selected={seller === s.init} onClick={() => setSeller(s.init)} style={{ minHeight: 40, padding: '0 14px 0 6px', fontSize: 13 }}>
               <Avatar size="sm" initials={s.init} color={s.color} />
               {s.name.split(' ')[0]}
             </Chip>
           ))}
         </div>
+
+        {prospect?.archivado && vendedor && (
+          <div className="k-muted" style={{ fontSize: 13, margin: '-8px 0 18px' }}>
+            Es de los anteriores: al guardar vuelve a aparecer en el embudo de {vendedor.name.split(' ')[0]}.
+          </div>
+        )}
 
         {/* Product search */}
         <Label>Productos ({items.length})</Label>
@@ -276,22 +345,7 @@ function NewQuotePanel({ onClose, onSave, nextId, sellers = [], prospects = [], 
           )}
         </div>
 
-        {/* Validity + Notes */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-          <Field label="Válida por (días)" error={daysError}>
-            <input
-              type="number" min="1" max="365" className="k-input"
-              value={daysValid}
-              onChange={e => { setDaysValid(e.target.value); if (daysError) setDaysError(null) }}
-            />
-          </Field>
-          <Field label="Vendedor asignado">
-            <div className="k-input" style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-secondary)', boxShadow: 'none' }}>
-              {sellers.find(s => s.init === seller)?.name.split(' ')[0] || seller}
-            </div>
-          </Field>
-        </div>
-
+        {/* Notas */}
         <Field label="Notas internas">
           <textarea
             className="k-input"
@@ -303,19 +357,21 @@ function NewQuotePanel({ onClose, onSave, nextId, sellers = [], prospects = [], 
         </Field>
 
         {!canSave && (
-          <div className="k-dim" style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
+          !guardando && <div className="k-dim" style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
             <Icon name="alert-circle" size={15} />
-            {!prospect ? 'Selecciona un prospecto' : 'Agrega al menos un producto'}
+            {!prospect ? 'Selecciona un prospecto' : !vendedor ? 'Elige al vendedor' : 'Agrega al menos un producto'}
           </div>
         )}
       </div>
 
+      {error && <div style={{ padding: '0 20px', color: 'var(--coral-fg)', fontSize: 14 }}>{error}</div>}
+
       {/* Footer actions */}
       <div style={{ padding: '12px 20px 18px', display: 'flex', gap: 8, flexShrink: 0 }}>
-        <Button variant="soft" style={{ flex: 1 }} disabled={!canSave} onClick={() => handleSave('draft')}>
+        <Button variant="soft" style={{ flex: 1 }} disabled={!canSave} loading={guardando === 'draft'} onClick={() => handleSave('draft')}>
           Guardar borrador
         </Button>
-        <Button style={{ flex: 1 }} icon="brand-whatsapp" disabled={!canSave} onClick={() => handleSave('sent')}>
+        <Button style={{ flex: 1 }} icon="brand-whatsapp" disabled={!canSave} loading={guardando === 'sent'} onClick={() => handleSave('sent')}>
           Crear y enviar
         </Button>
       </div>
@@ -333,12 +389,12 @@ function NewQuotePanel({ onClose, onSave, nextId, sellers = [], prospects = [], 
 // ─── Main QuotesView ──────────────────────────────────────────────────────────
 export default function QuotesView() {
   const { sellers }   = useSellers()
-  const { prospects } = useAdminProspects()
+  const { prospects, reload: recargarProspectos } = useAdminProspects()
   const { products }  = useProducts()
 
   // sellerId=null → sin filtro → admin ve todas las cotizaciones de todos los vendedores
   // useQuoteHistory tiene Realtime incorporado y manejo de errores
-  const { quotes: rawQuotes, loading, error: quotesError } = useQuoteHistory({ sellerId: null })
+  const { quotes: rawQuotes, loading, error: quotesError, reload } = useQuoteHistory({ sellerId: null })
 
   const [filter,        setFilter]        = useState('all')
   const [sellerFilter,  setSellerFilter]  = useState('all')
@@ -457,10 +513,35 @@ export default function QuotesView() {
       createdAt:        q.createdAt,
       due:              dueLabel,
       pdfPath:          q.pdfPath,
+      contacto:         q.contacto,
+      telefono:         q.telefono,
     }
   })
 
-  function handleNewQuote(q) { setSelected(q) }
+  const [elegir, setElegir] = useState(null)   // recién guardada: se abre en cuanto llega
+  const [aviso,  setAviso]  = useState('')
+  function handleNewQuote(id) { setElegir(id); reload(); recargarProspectos() }
+  const nueva = elegir && quotes.find(q => q.id === elegir)
+  useEffect(() => {
+    if (nueva) { setSelected(nueva); setElegir(null) }
+  }, [nueva])
+
+  async function mandarWhatsApp(q) {
+    setAviso('')
+    // La ventana se abre pegada al clic; después de esperar, el navegador la bloquearía
+    const ventana = window.open('', '_blank')
+    const { data, error } = await supabase.from('quote_items').select('product_name, quantity').eq('quote_id', q.id)
+    if (error) { ventana?.close(); setAviso(`No se pudo abrir: ${error.message}`); return }
+    const url = enlaceWhatsApp({ ...q, productos: data.map(i => ({ name: i.product_name, qty: i.quantity })) })
+    if (ventana) ventana.location.href = url
+    else setAviso('El navegador bloqueó la ventana de WhatsApp. Permite las ventanas emergentes.')
+    if (q.status === 'draft') {
+      const { error: err } = await supabase.from('quotes').update({ status: 'sent' }).eq('id', q.id)
+      if (err) { setAviso(`Sigue como borrador: ${err.message}`); return }
+      setSelected({ ...q, status: 'sent' })
+      reload()
+    }
+  }
 
   function handleExportCSV() {
     const esc = s => `"${String(s ?? '').replace(/"/g, '""')}"`
@@ -489,8 +570,6 @@ export default function QuotesView() {
     setShowItems(false)
     setQuoteItems([])
   }
-
-  const nextId = `COT-${String(quotes.length + 1).padStart(4, '0')}`
 
   // Aplicar ambos filtros: status + vendedor
   const filtered = quotes
@@ -676,7 +755,6 @@ export default function QuotesView() {
       {/* New Quote Panel */}
       {showNew && (
         <NewQuotePanel
-          nextId={nextId}
           onClose={() => setShowNew(false)}
           onSave={handleNewQuote}
           sellers={sellers}
@@ -722,6 +800,8 @@ export default function QuotesView() {
               <Button block icon="download" loading={downloading === selected.id} onClick={() => generateAndDownloadPDF(selected)}>
                 {downloading === selected.id ? 'Generando PDF…' : 'Descargar PDF'}
               </Button>
+              <Button variant="soft" block icon="brand-whatsapp" onClick={() => mandarWhatsApp(selected)}>Mandar por WhatsApp</Button>
+              {aviso && <div style={{ color: 'var(--coral-fg)', fontSize: 13 }}>{aviso}</div>}
               <Button
                 variant="soft" block
                 icon={showItems ? 'chevron-up' : 'chevron-down'}

@@ -31,7 +31,7 @@ export function useAdminProspects({ alcance } = {}) {
         id, name, company, contact, phone, email, address,
         lat, lng, stage_id, value, notes,
         health, days_in_stage, stage_entered_at, last_contact_at, next_action, next_at,
-        created_at, updated_at,
+        created_at, updated_at, archived_at,
         owner:profiles (
           id, full_name, initials, avatar_color
         )
@@ -114,6 +114,7 @@ export function useAdminProspects({ alcance } = {}) {
         last:            fmtLast(lastContact),
         last_contact_at: lastContact,
         created_at:      p.created_at,
+        archivado:       !!p.archived_at,
         next_action:     p.next_action,
         next_at:         p.next_at,
         owner:       p.owner?.initials     || '?',
