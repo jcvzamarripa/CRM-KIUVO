@@ -1,0 +1,369 @@
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react'
+import { Sheet, Button, Chip, Pill, Label } from '../ui'
+import { GpsTile, PhotoTile, ResultView } from './CheckInModal'
+import { useAuth } from '../../contexts/AuthContext'
+import { supabase, isSupabaseConfigured } from '../../lib/supabase'
+import { getPosition, distanceM, fmtDistance } from '../../lib/geo'
+import { pickPhoto, compressImage } from '../../lib/photo'
+import { sendVisita, queueVisita, esFallaDeRed } from '../../lib/checkin'
+import { localDateStr, addDays, relativeDay } from '../../lib/dates'
+import { siguientePaso, telefono10 } from '../../lib/siguiente'
+import { RESULTADOS, RESULTADO_POR_ID, MOTIVOS } from '../../lib/resultados'
+
+const QuoteModal = lazy(() => import('./QuoteModal'))
+
+const NEAR_M = 200
+const CUANDO = [
+  { label: 'Hoy', days: 0 }, { label: 'Mañana', days: 1 },
+  { label: 'En 3 días', days: 3 }, { label: 'En 1 semana', days: 7 },
+]
+const HORAS = [['10:00', '10 am'], ['12:00', '12 pm'], ['16:00', '4 pm'], ['18:00', '6 pm']]
+const TURNOS = [['manana', 'Mañana'], ['tarde', 'Tarde'], ['noche', 'Noche']]
+
+// Fecha propuesta, para no pedir un toque que casi siempre es el mismo
+const DIAS = { volver: 1, no_estaba: 1, cotizacion: 3 }
+
+const BOTON = { venta: 'Guardar y anotar la venta', cotizacion: 'Guardar y cotizar', cita: 'Agendar cita' }
+
+const comoLlegar = l => l.lat == null ? null
+  : `https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lng}&travelmode=walking&dir_action=navigate`
+
+/**
+ * Registro de visita + cotización o venta, en una sola secuencia.
+ * `lugar` puede ser una parada de la ruta, un prospecto, un negocio del
+ * directorio o uno nuevo (solo nombre).
+ */
+export default function RegistroVisita({ lugar: inicial, siguiente, onCerrar, onRegistrada, onSiguiente }) {
+  const [lugar, setLugar] = useState(inicial)
+  const [cotiza, setCotiza] = useState(null)
+
+  if (cotiza) {
+    return (
+      <Suspense fallback={null}>
+        <QuoteModal
+          venta={cotiza.venta}
+          visitId={cotiza.visitId}
+          initialProspectId={cotiza.prospectId}
+          initialProspectName={lugar.nombre}
+          initialContactName={cotiza.contacto}
+          initialPhone={cotiza.telefono}
+          onClose={onCerrar}
+        />
+      </Suspense>
+    )
+  }
+  return (
+    <Formulario
+      key={lugar.otra ? 'otra' : 'primera'}
+      lugar={lugar} siguiente={siguiente}
+      onCerrar={onCerrar} onRegistrada={onRegistrada} onSiguiente={onSiguiente}
+      onCotizar={setCotiza}
+      onOtraVisita={() => setLugar(l => ({
+        ...l, otra: true, id: null, visit_id: null, outcome: null, notas: null, loss_reason: null,
+      }))}
+    />
+  )
+}
+
+function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onCotizar, onOtraVisita }) {
+  const { user } = useAuth()
+  // Fijo al abrir: al guardar, la parada ya trae visita y no debe volverse
+  // "corrección" con la hoja abierta.
+  const [corrige] = useState(!!lugar.visit_id)
+  const [visitId] = useState(() => lugar.visit_id || crypto.randomUUID())
+  const [negocioId] = useState(() => crypto.randomUUID())
+
+  const [editando, setEditando] = useState(!corrige)
+  const [gpsLeido, setGpsLeido] = useState({ status: 'loading' })
+  const [photo,    setPhoto]    = useState(null)
+  const [outcome,  setOutcome]  = useState(lugar.outcome || null)
+  const [motivo,   setMotivo]   = useState(lugar.loss_reason || null)
+  const [fecha,    setFecha]    = useState('')
+  const [hora,     setHora]     = useState('')
+  const [contacto, setContacto] = useState(lugar.contacto || '')
+  const [telefono, setTelefono] = useState(lugar.telefono || '')
+  const [nota,     setNota]     = useState(lugar.notas || '')
+  const [enviando, setEnviando] = useState(false)
+  const [error,    setError]    = useState('')
+  const [result,   setResult]   = useState(null)
+  const [turnos,   setTurnos]   = useState([])
+  const [avisoTurno, setAvisoTurno] = useState('')
+  const urlRef = useRef(null)
+  const detalleRef = useRef(null)
+
+  function ubicar() {
+    setGpsLeido({ status: 'loading' })
+    getPosition()
+      .then(pos => setGpsLeido({ status: 'ok', ...pos }))
+      .catch(err => setGpsLeido({ status: err.code === 1 ? 'denied' : 'error' }))
+  }
+  useEffect(() => { if (!corrige) ubicar() }, [corrige])
+  useEffect(() => () => { if (urlRef.current) URL.revokeObjectURL(urlRef.current) }, [])
+
+  // Mientras afina la lectura propia sirve la que ya traía la pantalla anterior
+  const gps = gpsLeido.status !== 'ok' && lugar.miPos
+    ? { status: 'ok', lat: lugar.miPos.lat, lng: lugar.miPos.lng, accuracy: lugar.miPos.precision || 0 }
+    : gpsLeido
+  const here = gps.status === 'ok' ? gps : null
+  const dist = here && lugar.lat != null
+    ? distanceM(here, { lat: Number(lugar.lat), lng: Number(lugar.lng) }) : null
+
+  async function tomarFoto() {
+    const file = await pickPhoto()
+    if (!file) return
+    const blob = await compressImage(file)
+    if (urlRef.current) URL.revokeObjectURL(urlRef.current)
+    urlRef.current = URL.createObjectURL(blob)
+    setPhoto({ blob, url: urlRef.current })
+  }
+
+  function elegir(id) {
+    setOutcome(id)
+    setFecha(DIAS[id] != null ? localDateStr(addDays(DIAS[id])) : '')
+    setTimeout(() => detalleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
+  }
+
+  const llevaFecha  = outcome === 'cita' || DIAS[outcome] != null
+  const pideDatos   = outcome && outcome !== 'no_interesa'
+  const abreCotizar = outcome === 'cotizacion' || outcome === 'venta'
+
+  const falta = []
+  if (!corrige && !photo) falta.push('toma la foto')
+  if (!outcome) falta.push('elige qué sigue')
+  if (outcome === 'no_interesa' && !motivo) falta.push('indica el motivo')
+  if (llevaFecha && !fecha) falta.push('elige el día')
+  if (outcome === 'cita' && !hora) falta.push('elige la hora')
+  if (!corrige && gps.status === 'loading') falta.push('espera la ubicación')
+  const listo = falta.length === 0 && !enviando
+
+  async function guardar() {
+    if (!listo) return
+    setEnviando(true); setError('')
+    const payload = {
+      stop_id:     lugar.id || null,
+      prospect_id: lugar.id ? null : lugar.prospect_id || null,
+      business_id: lugar.id ? null : lugar.business_id || null,
+      nombre:      lugar.nombre,
+      negocio_id:  negocioId,
+      visit_id:    visitId,
+      outcome,
+      loss_reason: outcome === 'no_interesa' ? motivo : null,
+      notes:       nota.trim() || null,
+      date:        llevaFecha ? fecha : null,
+      time:        outcome === 'cita' ? hora : null,
+      contact:     pideDatos ? contacto.trim() || null : null,
+      phone:       pideDatos ? telefono.trim() || null : null,
+      lat:         here?.lat ?? null,
+      lng:         here?.lng ?? null,
+      accuracy_m:  here?.accuracy ?? null,
+      created_at:  new Date().toISOString(),
+    }
+    const envio = { payload, sellerId: user.id, photoBlob: photo?.blob ?? null }
+
+    let res
+    try {
+      if (!isSupabaseConfigured || !navigator.onLine) throw new Error('sin señal')
+      res = { offline: false, ...(await sendVisita(envio)) }
+    } catch (e) {
+      if (!esFallaDeRed(e)) {
+        setError(e.message || 'No se pudo guardar')
+        setEnviando(false)
+        return
+      }
+      await queueVisita(envio)
+      res = {
+        offline: true, distance_m: dist,
+        verification: !here ? 'no_gps' : dist == null ? 'no_reference'
+          : dist > NEAR_M + (here.accuracy || 0) ? 'far' : 'verified',
+      }
+    }
+    onRegistrada?.(res.stop_id || lugar.id || null, {
+      status: 'hecha', outcome, notas: payload.notes, loss_reason: payload.loss_reason,
+      visit_id: res.visit_id || visitId,
+      photo_path: res.photo_path || lugar.photo_path || null,
+      prospect_id: res.prospect_id || lugar.prospect_id || null,
+      contacto: contacto.trim(), telefono: telefono.trim() || lugar.telefono,
+    })
+    setEnviando(false)
+    if (abreCotizar && !corrige) { irACotizar(res.prospect_id || null, outcome === 'venta'); return }
+    setResult(res)
+  }
+
+  function irACotizar(prospectId, venta) {
+    onCotizar({ prospectId, venta, visitId, contacto: contacto.trim(), telefono: telefono.trim() })
+  }
+
+  async function guardarTurno() {
+    const { error: err } = await supabase.rpc('corregir_turno', { p_business_id: lugar.business_id, p_turnos: turnos })
+    setAvisoTurno(err ? err.message : 'Horario corregido. Gracias.')
+    if (!err) setTurnos([])
+  }
+
+  if (result) {
+    const r = RESULTADO_POR_ID[outcome]
+    const dia = fecha && relativeDay(fecha).toLowerCase()
+    const texto = outcome === 'cita' ? `Cita agendada: ${dia} a las ${hora}.`
+      : outcome === 'no_interesa' ? 'Listo, no te lo volvemos a poner.'
+      : llevaFecha ? `Te lo recordamos: ${dia}.` : ''
+    return (
+      <Sheet title="Listo" onClose={onCerrar} footer={
+        <Button block size="lg" onClick={siguiente ? onSiguiente : onCerrar}>
+          {siguiente ? `Siguiente: ${siguiente.nombre}` : 'Continuar'}
+        </Button>
+      }>
+        <ResultView result={result} isVisit prospect={{ name: lugar.nombre }} />
+        <div style={{ textAlign: 'center', fontSize: 16, marginTop: 6 }}>
+          {texto}
+          {r.etapa && <><br /><span style={{ color: 'var(--fg-secondary)' }}>En tu embudo: {r.etapa}</span></>}
+        </div>
+      </Sheet>
+    )
+  }
+
+  const direccion = [lugar.calle, lugar.numero].filter(Boolean).join(' ')
+  const hecho = RESULTADO_POR_ID[lugar.outcome]
+  const paso = siguientePaso(lugar)
+  const mapa = comoLlegar(lugar)
+
+  return (
+    <Sheet full title={lugar.orden ? `${lugar.orden}. ${lugar.nombre}` : lugar.nombre} onClose={onCerrar} footer={editando ? (
+      <>
+        {error && <div style={{ fontSize: 14, color: 'var(--coral-fg)', textAlign: 'center', marginBottom: 10 }}>{error}</div>}
+        {falta.length > 0 && (
+          <div style={{ fontSize: 14, color: 'var(--fg-secondary)', textAlign: 'center', marginBottom: 10 }}>
+            Falta: {falta.join(' · ')}
+          </div>
+        )}
+        <Button block size="lg" variant={abreCotizar ? 'accent' : 'primary'} loading={enviando} disabled={!listo} onClick={guardar}>
+          {corrige ? 'Guardar corrección' : BOTON[outcome] || 'Guardar'}
+        </Button>
+      </>
+    ) : null}>
+
+      <div style={{ fontSize: 15, color: 'var(--fg-secondary)' }}>
+        {[direccion, lugar.colonia].filter(Boolean).join(', ') || 'Se guarda con tu ubicación actual'}
+      </div>
+      {lugar.giro && <div style={{ fontSize: 13, color: 'var(--fg-tertiary)', marginTop: 4 }}>{lugar.giro}</div>}
+      {paso && <div style={{ marginTop: 10 }}><Pill tone={paso.tone} icon={paso.icon}>{paso.texto}</Pill></div>}
+      <div style={{ display: 'flex', gap: 8, margin: '12px 0 20px', flexWrap: 'wrap' }}>
+        {mapa && (
+          <Button variant="soft" size="sm" icon="navigation" onClick={() => window.open(mapa, '_blank', 'noopener')}>
+            Cómo llegar{dist != null ? ` · ${fmtDistance(dist)}` : ''}
+          </Button>
+        )}
+        {lugar.telefono && (
+          <Button variant="soft" size="sm" icon="phone" onClick={() => { window.location.href = `tel:${lugar.telefono}` }}>Llamar</Button>
+        )}
+        {telefono10(lugar.telefono) && lugar.prospect_id && (
+          <Button variant="soft" size="sm" icon="brand-whatsapp"
+            onClick={() => window.open(`https://wa.me/52${telefono10(lugar.telefono)}`, '_blank')}>WhatsApp</Button>
+        )}
+      </div>
+
+      {!editando ? (
+        <>
+          <Label>Ya registrado</Label>
+          {hecho && <Pill tone={hecho.tone} icon={hecho.icon}>{hecho.label}{lugar.loss_reason ? ` · ${lugar.loss_reason}` : ''}</Pill>}
+          {lugar.notas && <div style={{ fontSize: 15, marginTop: 12 }}>{lugar.notas}</div>}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 20 }}>
+            {lugar.prospect_id && lugar.outcome !== 'no_interesa' && (
+              <>
+                <Button block variant="accent" icon="star" onClick={() => irACotizar(lugar.prospect_id, true)}>Anotar venta</Button>
+                <Button block icon="file-invoice" onClick={() => irACotizar(lugar.prospect_id, false)}>Cotizar</Button>
+              </>
+            )}
+            <Button block variant="soft" icon="rotate-clockwise" onClick={onOtraVisita}>Regresé: registrar otra visita</Button>
+            <Button block variant="soft" icon="pencil" onClick={() => setEditando(true)}>Me equivoqué, corregir</Button>
+          </div>
+        </>
+      ) : (
+        <>
+          {!corrige && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 22 }}>
+              <PhotoTile photo={photo} onTake={tomarFoto} />
+              <GpsTile gps={gps} selected={{ dist }} onRetry={ubicar} />
+            </div>
+          )}
+
+          <Label>¿Qué sigue?</Label>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 22 }}>
+            {RESULTADOS.map(r => (
+              <Chip key={r.id} tall icon={r.icon} selected={outcome === r.id} onClick={() => elegir(r.id)}
+                style={{ fontSize: 15, fontWeight: 600 }}>{r.accion}</Chip>
+            ))}
+          </div>
+
+          <div ref={detalleRef} style={{ scrollMarginTop: 8 }}>
+            {outcome === 'no_interesa' && (
+              <>
+                <Label>¿Por qué?</Label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 22 }}>
+                  {MOTIVOS.map(m => <Chip key={m} selected={motivo === m} onClick={() => setMotivo(m)}>{m}</Chip>)}
+                </div>
+              </>
+            )}
+
+            {llevaFecha && (
+              <>
+                <Label>
+                  {outcome === 'cita' ? '¿Cuándo es la cita?'
+                    : outcome === 'cotizacion' ? '¿Cuándo le das seguimiento?' : '¿Cuándo vuelves?'}
+                </Label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                  {CUANDO.map(c => {
+                    const f = localDateStr(addDays(c.days))
+                    return <Chip key={c.days} selected={fecha === f} onClick={() => setFecha(f)}>{c.label}</Chip>
+                  })}
+                  <input type="date" className="k-input" aria-label="Otro día" min={localDateStr()} value={fecha}
+                    onChange={e => setFecha(e.target.value)} style={{ width: 'auto', flex: '1 1 150px' }} />
+                </div>
+                {outcome === 'cita' && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                    {HORAS.map(([h, t]) => <Chip key={h} selected={hora === h} onClick={() => setHora(h)}>{t}</Chip>)}
+                    <input type="time" className="k-input" aria-label="Otra hora" value={hora}
+                      onChange={e => setHora(e.target.value)} style={{ width: 'auto', flex: '1 1 130px' }} />
+                  </div>
+                )}
+                <div style={{ height: 12 }} />
+              </>
+            )}
+
+            {pideDatos && (
+              <>
+                <Label>{outcome === 'cotizacion' ? '¿A quién se la mandas?' : outcome === 'no_estaba' ? '¿Por quién preguntas?' : '¿Con quién hablaste?'}</Label>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 22 }}>
+                  <input className="k-input" type="tel" inputMode="tel" value={telefono} onChange={e => setTelefono(e.target.value)}
+                    placeholder={outcome === 'cotizacion' ? 'Su WhatsApp, para mandársela ya' : 'WhatsApp o teléfono'} />
+                  <input className="k-input" value={contacto} onChange={e => setContacto(e.target.value)} placeholder="Nombre (opcional)" />
+                </div>
+              </>
+            )}
+          </div>
+
+          {outcome && (
+            <>
+              <Label>Nota (opcional)</Label>
+              <textarea className="k-input" rows={2} value={nota} onChange={e => setNota(e.target.value)} placeholder="¿Algo que recordar?" />
+            </>
+          )}
+        </>
+      )}
+
+      {lugar.business_id && (
+        <details style={{ marginTop: 20 }}>
+          <summary style={{ fontSize: 14, fontWeight: 600, color: 'var(--fg-secondary)', padding: '10px 0', cursor: 'pointer' }}>
+            ¿Abre a otra hora?
+          </summary>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+            {TURNOS.map(([id, t]) => (
+              <Chip key={id} selected={turnos.includes(id)}
+                onClick={() => setTurnos(v => v.includes(id) ? v.filter(x => x !== id) : [...v, id])}>{t}</Chip>
+            ))}
+          </div>
+          {turnos.length > 0 && <Button variant="soft" block style={{ marginTop: 12 }} onClick={guardarTurno}>Guardar horario</Button>}
+          {avisoTurno && <div style={{ marginTop: 10, fontSize: 14 }}>{avisoTurno}</div>}
+        </details>
+      )}
+    </Sheet>
+  )
+}

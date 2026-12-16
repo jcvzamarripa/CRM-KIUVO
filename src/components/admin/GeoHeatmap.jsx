@@ -13,6 +13,7 @@ function useProspectGeo() {
     supabase
       .from('prospects')
       .select('id, name, lat, lng, health, stage_id')
+      .is('archived_at', null)
       .not('lat', 'is', null)
       .not('lng', 'is', null)
       .limit(300)

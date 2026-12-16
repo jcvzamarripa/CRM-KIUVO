@@ -96,8 +96,9 @@ export function useMiRuta() {
     return () => { vigente = false }
   }, [rutaId, userId])
 
-  /** Refleja en pantalla una parada que RegistroParada ya guardó. */
+  /** Refleja en pantalla una parada que RegistroVisita ya guardó. */
   const aplicarRegistro = useCallback((stopId, cambios) => {
+    if (!stopId) return
     const aplicar = lista => lista.map(p => (p.id === stopId ? { ...p, ...cambios } : p))
     setParadas(aplicar)
     guardarCache(userId, b => ({
@@ -105,22 +106,12 @@ export function useMiRuta() {
     }))
   }, [rutaId, userId])
 
-  /** Corrige el turno de un negocio. Lo que se marca en campo ya no se pisa. */
-  const corregirTurno = useCallback(async (businessId, turnos) => {
-    if (!isSupabaseConfigured) return { error: 'Sin conexión' }
-    const { error: err } = await supabase.rpc('corregir_turno', {
-      p_business_id: businessId, p_turnos: turnos,
-    })
-    if (err) return { error: err.message }
-    return {}
-  }, [])
-
   const ruta = rutas.find(r => r.id === rutaId) || null
 
   return {
     rutas, ruta, rutaId, setRutaId, paradas,
     loading, error, reload: cargarRutas,
-    aplicarRegistro, corregirTurno,
+    aplicarRegistro,
   }
 }
 

@@ -7,7 +7,8 @@ import { useTodayAgenda } from '../../hooks/useAgendaEvents'
 import { useFunnelCounts } from '../../hooks/useFunnelCounts'
 import { useTasks } from '../../hooks/useTasks'
 import { supabase } from '../../lib/supabase'
-import { localDateStr, dayStartISO, monthStartISO, relativeDay } from '../../lib/dates'
+import { useMiRuta } from '../../hooks/useMiRuta'
+import { localDateStr, addDays, dayStartISO, monthStartISO, relativeDay } from '../../lib/dates'
 
 const DEFAULT_DAILY = { visitas: 15, prospectos: 5 }
 
@@ -17,7 +18,7 @@ function useSellerDashboard(sellerId, refreshKey) {
     monthlySales: 0, goal: 100000,
     dailyGoals: DEFAULT_DAILY,
     todayVisits: 0, todayVerified: 0, todayNew: 0, todayQuotes: 0, todayWins: 0,
-    atRiskCount: 0, atRiskProspects: [], inactiveCount: 0,
+    paraHoy: 0, atRiskProspects: [], inactiveCount: 0,
   })
   const [loading, setLoading] = useState(true)
 
@@ -29,7 +30,7 @@ function useSellerDashboard(sellerId, refreshKey) {
     const days30ago  = new Date(Date.now() - 30 * 86400000).toISOString()
     const count      = { count: 'exact', head: true }
 
-    const [profileRes, goalsRes, salesRes, visitsRes, newRes, quotesRes, winsRes, atRiskRes, inactiveRes] = await Promise.all([
+    const [profileRes, goalsRes, salesRes, visitsRes, newRes, quotesRes, winsRes, atRiskRes, inactiveRes, hoyRes] = await Promise.all([
       supabase.from('profiles').select('goal_amount').eq('id', sellerId).single(),
       supabase.from('seller_goals').select('goal_visitas, goal_prospectos')
         .eq('seller_id', sellerId).eq('period', 'Día').maybeSingle(),
@@ -48,6 +49,8 @@ function useSellerDashboard(sellerId, refreshKey) {
         .order('health', { ascending: true }).limit(5),
       supabase.from('prospects').select('id', count)
         .eq('owner_id', sellerId).is('archived_at', null).lt('last_contact_at', days30ago),
+      supabase.from('prospects').select('id', count)
+        .eq('owner_id', sellerId).is('archived_at', null).lt('next_at', dayStartISO(addDays(1))),
     ])
 
     const visits = visitsRes.data || []
@@ -65,7 +68,7 @@ function useSellerDashboard(sellerId, refreshKey) {
       todayNew:      newRes.count ?? 0,
       todayQuotes:   quotesRes.count ?? 0,
       todayWins:     winsRes.count ?? 0,
-      atRiskCount:     atRisk.length,
+      paraHoy:         hoyRes.count ?? 0,
       atRiskProspects: atRisk,
       inactiveCount:   inactiveRes.count ?? 0,
     })
@@ -172,7 +175,7 @@ function StatTiles({ dash, onOpenKanban }) {
   const tiles = [
     { v: dash.todayQuotes, l: 'Cotizaciones hoy' },
     { v: dash.todayWins,   l: 'Cierres hoy' },
-    { v: dash.atRiskCount, l: 'En riesgo', onClick: () => onOpenKanban(), alert: dash.atRiskCount > 0 },
+    { v: dash.paraHoy, l: 'Por atender hoy', onClick: () => onOpenKanban('hoy'), alert: dash.paraHoy > 0 },
   ]
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
@@ -194,7 +197,7 @@ function StatTiles({ dash, onOpenKanban }) {
 }
 
 // ── Tareas ────────────────────────────────────────────────────────
-function Tasks({ sellerId, refreshKey }) {
+function Tasks({ sellerId, refreshKey, onAbrir }) {
   const { tasks, loading, toggle, add, remove, reload } = useTasks(sellerId)
   const [draft, setDraft] = useState('')
   const today = localDateStr()
@@ -221,11 +224,11 @@ function Tasks({ sellerId, refreshKey }) {
           <Icon name="check" size={18} />
         </button>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{
-            fontSize: 16, fontWeight: 500, lineHeight: 1.3,
+          <button type="button" disabled={!t.prospect_id || !!t.done_at} onClick={() => onAbrir(t)} style={{
+            fontSize: 16, fontWeight: 500, lineHeight: 1.3, textAlign: 'left', width: '100%', minHeight: 32,
             textDecoration: t.done_at ? 'line-through' : 'none',
             color: t.done_at ? 'var(--fg-tertiary)' : 'var(--fg)',
-          }}>{t.title}</div>
+          }}>{t.title}{t.prospect_id && !t.done_at ? ' ›' : ''}</button>
           {(overdue || t.due_date > today) && (
             <div style={{ marginTop: 4 }}>
               <Pill tone={overdue ? 'coral' : undefined}>{overdue ? `Vencida · ${relativeDay(t.due_date)}` : relativeDay(t.due_date)}</Pill>
@@ -442,19 +445,43 @@ function ReactivatorBanner({ inactiveCount = 0, onOpen }) {
   )
 }
 
+// ── La ruta de hoy ────────────────────────────────────────────────
+function RutaHoy({ onAbrir }) {
+  const { ruta, paradas } = useMiRuta()
+  if (!ruta || !paradas.length) return null
+  const faltan = paradas.filter(p => p.status !== 'hecha').length
+  return (
+    <button onClick={onAbrir} className="k-card k-card--accent" style={{
+      width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 14, minHeight: 76,
+    }}>
+      <Icon name="navigation" size={28} />
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span className="k-display" style={{ display: 'block', fontSize: 20, fontWeight: 700 }}>
+          {faltan === 0 ? 'Ruta terminada' : faltan === paradas.length ? 'Empezar mi ruta' : 'Seguir mi ruta'}
+        </span>
+        <span style={{ display: 'block', fontSize: 14, marginTop: 2 }}>
+          {ruta.sector_code} · {faltan === 0 ? `${paradas.length} puertas` : `faltan ${faltan} de ${paradas.length} puertas`}
+        </span>
+      </span>
+      <Icon name="chevron-right" size={22} />
+    </button>
+  )
+}
+
 // ── Dashboard (main export) ───────────────────────────────────────
 export default function Dashboard({
   profile, dark, onToggleDark, onOpenKanban, onRegisterVisit, onNewProspect, onOpenNotifications,
-  onQuote, onWhatsApp, onOpenAgenda, onOpenAgendaEvent, onOpenReactivador, unreadCount = 0, refreshKey = 0,
+  onQuote, onWhatsApp, onOpenAgenda, onOpenAgendaEvent, onOpenReactivador, onOpenRuta, onOpenTask, unreadCount = 0, refreshKey = 0,
 }) {
   const dash = useSellerDashboard(profile?.id, refreshKey)
 
   return (
     <div style={{ padding: '14px 14px 170px', display: 'flex', flexDirection: 'column', gap: 18, background: 'var(--bg)', minHeight: '100%' }}>
       <Header profile={profile} onOpenNotifications={onOpenNotifications} dark={dark} onToggleDark={onToggleDark} unreadCount={unreadCount} />
+      <RutaHoy key={refreshKey} onAbrir={onOpenRuta} />
       <DayCard dash={dash} />
       <StatTiles dash={dash} onOpenKanban={onOpenKanban} />
-      <Tasks sellerId={profile?.id} refreshKey={refreshKey} />
+      <Tasks sellerId={profile?.id} refreshKey={refreshKey} onAbrir={onOpenTask} />
       <QuickActions onNewProspect={onNewProspect} onQuote={onQuote} onWhatsApp={onWhatsApp} onActivity={onRegisterVisit} />
       <MonthCard monthlySales={dash.monthlySales} goal={dash.goal} loading={dash.loading} />
       <FollowupAlert atRiskProspects={dash.atRiskProspects} onOpen={onOpenKanban} />

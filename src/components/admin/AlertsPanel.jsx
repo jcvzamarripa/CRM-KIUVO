@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import Icon from '../shared/Icon'
 import { Card, Pill, Empty, Bone } from '../ui'
+import { localDateStr } from '../../lib/dates'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
 
 // ── hook ─────────────────────────────────────────────────────────────────────
@@ -18,7 +19,8 @@ function useAlerts() {
       // Single query: get all prospect counts we need
       const { data: prox } = await supabase
         .from('prospects')
-        .select('id, stage_id, health, last_contact_at, value, days_in_stage')
+        .select('id, stage_id, health, last_contact_at, value, days_in_stage, next_at')
+        .is('archived_at', null)
 
       if (!prox) { setLoading(false); return }
 
@@ -38,6 +40,17 @@ function useAlerts() {
         .eq('date', tomorrowISO)
 
       const list = []
+
+      const vencidos = prox.filter(p => p.next_at && localDateStr(new Date(p.next_at)) < localDateStr()).length
+      if (vencidos > 0) {
+        list.push({
+          kind: 'red',
+          icon: 'alert-triangle',
+          title: `${vencidos} seguimiento${vencidos !== 1 ? 's' : ''} vencido${vencidos !== 1 ? 's' : ''}`,
+          sub: 'Citas, regresos o cotizaciones que nadie atendió en su fecha',
+          action: 'Ver embudo',
+        })
+      }
 
       if (stuck > 0) {
         list.push({

@@ -56,6 +56,7 @@ export function useTerritory() {
       .from('v_rutas')
       .select('*')
       .eq('sector_id', sectorId)
+      .neq('status', 'cancelada')
       .order('fecha')
     if (err) { console.warn('[useTerritory] rutas:', err.message); return [] }
     return data || []
@@ -92,11 +93,11 @@ export function useTerritory() {
   }, [])
 
   /** Asigna (o libera, con sellerId null) una ruta a un vendedor. */
-  const asignarRuta = useCallback(async (routeId, sellerId) => {
+  const asignarRuta = useCallback(async (routeId, sellerId, fecha) => {
     if (!isSupabaseConfigured) return { error: 'Sin conexión a Supabase' }
     const { error: err } = await supabase
       .from('routes')
-      .update({ seller_id: sellerId, updated_at: new Date().toISOString() })
+      .update({ seller_id: sellerId, ...(fecha && { date: fecha }), updated_at: new Date().toISOString() })
       .eq('id', routeId)
     if (err) return { error: err.message }
     return {}

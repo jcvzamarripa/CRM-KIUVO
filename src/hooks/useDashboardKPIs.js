@@ -43,7 +43,9 @@ async function fetchKPIs() {
     // 1. Prospectos activos
     supabase
       .from('prospects')
-      .select('id', { count: 'exact', head: true }),
+      .select('id', { count: 'exact', head: true })
+      .is('archived_at', null)
+      .not('stage_id', 'in', '(cierre,repositorio)'),
 
     // 2. Cierres este mes (aprobados), por fecha de aprobación
     supabase

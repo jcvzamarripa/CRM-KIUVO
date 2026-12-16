@@ -6,6 +6,7 @@ import { getDiscount, getEffectivePrice } from '../../lib/productsStore'
 import { useProducts } from '../../hooks/useProducts'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
+import { telefono10 } from '../../lib/siguiente'
 import { QuotePDFDoc } from '../../lib/quotePDF'
 import useOnlineStatus from '../../hooks/useOnlineStatus'
 import { enqueue } from '../../lib/offlineQueue'
@@ -38,11 +39,12 @@ function computeDiscount(product, qty) {
 }
 
 // ── SuccessView ───────────────────────────────────────────────────
-function SuccessView({ items, prospectName, prospectEmail, prospectPhone, sellerName, pdfFile, onClose }) {
+function SuccessView({ items, prospectId, prospectName, contactName, prospectEmail, prospectPhone, sellerName, pdfFile, pdfLink, venta, onClose }) {
   const total   = items.reduce((s, i) => s + effectivePrice(i) * i.qty, 0)
   const savings = items.reduce((s, i) => s + (i.price - effectivePrice(i)) * i.qty, 0)
   const [sharing, setSharing]   = useState(false)
   const [shareMsg, setShareMsg] = useState('')
+  const [numero, setNumero]     = useState(telefono10(prospectPhone))
 
   // Email states
   const [emailStep, setEmailStep]   = useState('idle') // idle | input | sending | sent | error
@@ -51,11 +53,24 @@ function SuccessView({ items, prospectName, prospectEmail, prospectPhone, seller
 
   const pdfFilename = pdfFile?.name ?? 'cotizacion-kiuvo.pdf'
   const waMessage   = [
-    `Hola${prospectName ? ` *${prospectName}*` : ''},`,
-    `te comparto la cotización generada con KIUVO CRM.`,
-    `\n*Total: ${fmt(total)}*`,
-    `\n_Productos: ${items.map(i => `${i.qty}× ${i.name}`).join(', ')}_`,
+    `Hola${contactName ? ` ${contactName}` : ''}, soy ${sellerName || 'su asesor'} de KIUVO.`,
+    venta ? 'Gracias por su compra. Este es el resumen:' : 'Le comparto la cotización que me pidió:',
+    '',
+    ...items.map(i => `• ${i.qty} × ${i.name}`),
+    '',
+    `*Total: ${fmt(total)}*`,
+    ...(pdfLink ? ['', `Aquí la puede ver: ${pdfLink}`] : []),
   ].join('\n')
+
+  // Directo al chat del cliente, con el PDF como enlace: sin guardar el
+  // contacto ni buscarlo en la lista.
+  function mandarAlNumero() {
+    const tel = telefono10(numero)
+    if (prospectId && tel !== telefono10(prospectPhone)) {
+      supabase?.from('prospects').update({ phone: tel }).eq('id', prospectId).then(() => {})
+    }
+    window.open(`https://wa.me/52${tel}?text=${encodeURIComponent(waMessage)}`, '_blank')
+  }
 
   const handleDownload = () => {
     if (!pdfFile) return
@@ -80,10 +95,7 @@ function SuccessView({ items, prospectName, prospectEmail, prospectPhone, seller
         }
       }
 
-      const base = prospectPhone
-        ? `https://wa.me/52${prospectPhone.replace(/\D/g, '')}`
-        : 'https://wa.me'
-      window.open(`${base}?text=${encodeURIComponent(waMessage)}`, '_blank')
+      window.open(`https://wa.me/?text=${encodeURIComponent(waMessage)}`, '_blank')
       setShareMsg('Se abrió WhatsApp. Adjunta el PDF manualmente.')
     } catch (err) {
       if (err.name !== 'AbortError') setShareMsg('No se pudo compartir. Descarga el PDF y envíalo manualmente.')
@@ -143,7 +155,7 @@ function SuccessView({ items, prospectName, prospectEmail, prospectPhone, seller
       }}>
         <Icon name="file-invoice" size={40} />
       </div>
-      <div className="k-display" style={{ fontSize: 24, fontWeight: 700, textAlign: 'center' }}>¡Cotización generada!</div>
+      <div className="k-display" style={{ fontSize: 24, fontWeight: 700, textAlign: 'center' }}>{venta ? '¡Venta registrada!' : 'Cotización lista'}</div>
       <div style={{ fontSize: 15, color: 'var(--fg-secondary)', textAlign: 'center', lineHeight: 1.5 }}>
         {prospectName && <><b style={{ color: 'var(--fg)' }}>{prospectName}</b> · </>}
         {items.length} producto{items.length !== 1 ? 's' : ''}
@@ -203,8 +215,13 @@ function SuccessView({ items, prospectName, prospectEmail, prospectPhone, seller
       {/* Actions */}
       <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
 
-        <Button variant="accent" size="lg" block icon="brand-whatsapp" loading={sharing} disabled={!pdfFile} onClick={handleWhatsApp}>
-          {sharing ? 'Compartiendo…' : 'Enviar por WhatsApp'}
+        <input className="k-input" type="tel" inputMode="tel" aria-label="WhatsApp del cliente" value={numero}
+          onChange={e => setNumero(e.target.value)} placeholder="WhatsApp del cliente (10 dígitos)" />
+        <Button variant="accent" size="lg" block icon="brand-whatsapp" disabled={!telefono10(numero)} onClick={mandarAlNumero}>
+          Mandar por WhatsApp
+        </Button>
+        <Button variant="primary" block icon="send" loading={sharing} disabled={!pdfFile} onClick={handleWhatsApp}>
+          {sharing ? 'Compartiendo…' : 'Compartir el PDF'}
         </Button>
 
         {/* Email */}
@@ -238,7 +255,7 @@ function SuccessView({ items, prospectName, prospectEmail, prospectPhone, seller
             )}
           </div>
         ) : (
-          <Button variant="primary" block icon="mail" onClick={() => setEmailStep('input')}>
+          <Button variant="outline" block icon="mail" onClick={() => setEmailStep('input')}>
             Enviar por correo
           </Button>
         )}
@@ -249,7 +266,7 @@ function SuccessView({ items, prospectName, prospectEmail, prospectPhone, seller
           </Button>
         )}
 
-        <Button variant="soft" block onClick={onClose}>Cerrar</Button>
+        <Button variant="soft" block onClick={onClose}>Listo, seguir</Button>
       </div>
     </div>
   )
@@ -298,7 +315,8 @@ const PAYMENT_OPTIONS = [
 ]
 
 // ── Main ──────────────────────────────────────────────────────────
-export default function QuoteModal({ onClose, onGenerated, initialProspectId = null, initialProspectName = '', initialContactName = '' }) {
+/** venta: lo que se captura ya se vendió; se guarda como aprobado y cuenta para la meta. */
+export default function QuoteModal({ onClose, onGenerated, venta = false, visitId = null, initialProspectId = null, initialProspectName = '', initialContactName = '', initialPhone = '' }) {
   const { user, profile } = useAuth()
   const { products: allProducts } = useProducts()
   const isOnline = useOnlineStatus()
@@ -315,6 +333,7 @@ export default function QuoteModal({ onClose, onGenerated, initialProspectId = n
   const [submitting, setSubmitting]       = useState(false)
   const [serverError, setServerError]     = useState('')
   const [pdfFile, setPdfFile]             = useState(null)   // { blob, name }
+  const [pdfLink, setPdfLink]             = useState('')     // enlace que abre el cliente
   const [specialPriceEditing, setSpecialPriceEditing] = useState(null)
   const [specialPriceInput, setSpecialPriceInput]     = useState('')
   const [showSchoolPkg, setShowSchoolPkg]             = useState(false)
@@ -444,7 +463,8 @@ export default function QuoteModal({ onClose, onGenerated, initialProspectId = n
   const total      = items.reduce((s, i) => s + effectivePrice(i) * i.qty, 0)
   const savings    = items.reduce((s, i) => s + (i.price - effectivePrice(i)) * i.qty, 0)
   const hasExtraDisc = items.some(i => i.extraDiscount?.value > 0)
-  const canSubmit  = items.length > 0 && !submitting
+  const sinCliente = !prospectId && !prospectName.trim()
+  const canSubmit  = items.length > 0 && !sinCliente && !submitting
 
   const handleSubmit = async () => {
     if (!canSubmit) return
@@ -461,11 +481,12 @@ export default function QuoteModal({ onClose, onGenerated, initialProspectId = n
           tempId,
           prospect_id:  prospectId ?? null,
           seller_id:    user.id,
-          status:       'sent',
+          status:       venta ? 'approved' : 'sent',
           total,
           notes:        !prospectId && prospectName ? prospectName : null,
           // Datos para regenerar PDF y items al sincronizar
           _sync: {
+            visitId,
             prospectName,
             contactName,
             sellerName:    profile?.full_name || '',
@@ -534,6 +555,28 @@ export default function QuoteModal({ onClose, onGenerated, initialProspectId = n
     }
     // ── FIN OFFLINE ───────────────────────────────────────────────────────────
 
+    // Toda cotización lleva a alguien en el embudo: si no, nadie le da seguimiento
+    let clienteId = prospectId
+    if (!clienteId && visitId) {
+      const { data: visita } = await supabase.from('visits').select('prospect_id').eq('id', visitId).maybeSingle()
+      clienteId = visita?.prospect_id ?? null
+    }
+    if (!clienteId) {
+      const nombre = prospectName.trim()
+      const { data: nuevo, error: pErr } = await supabase.from('prospects').insert({
+        name: nombre, company: nombre, contact: contactName.trim() || null, phone: initialPhone || null,
+        owner_id: user.id, stage_id: 'cotizacion', stage_entered_at: new Date().toISOString(),
+        health: 'green', value: 0,
+      }).select('id').single()
+      if (pErr) {
+        setServerError(`No se pudo guardar el cliente: ${pErr.message}`)
+        setSubmitting(false)
+        return
+      }
+      clienteId = nuevo.id
+    }
+    setProspectId(clienteId)
+
     // 1 — Get next sequential number for this seller
     const { data: lastNum } = await supabase
       .from('quotes')
@@ -549,12 +592,11 @@ export default function QuoteModal({ onClose, onGenerated, initialProspectId = n
     const { data: quote, error: qErr } = await supabase
       .from('quotes')
       .insert({
-        prospect_id:  prospectId ?? null,
+        prospect_id:  clienteId,
         seller_id:    user.id,
-        status:       'sent',
+        status:       venta ? 'approved' : 'sent',
         total,
         quote_number: quoteNumber,
-        notes:        !prospectId && prospectName ? prospectName : null,
       })
       .select()
       .single()
@@ -640,6 +682,9 @@ export default function QuoteModal({ onClose, onGenerated, initialProspectId = n
       if (!uploadErr) {
         // Save path back to the quote row
         await supabase.from('quotes').update({ pdf_path: pdfPath }).eq('id', quote.id)
+        const { data: firmado } = await supabase.storage
+          .from('cotizaciones').createSignedUrl(pdfPath, 30 * 86400)
+        setPdfLink(firmado?.signedUrl || '')
       } else {
         console.warn('[QuoteModal] storage upload:', uploadErr.message)
       }
@@ -668,12 +713,16 @@ export default function QuoteModal({ onClose, onGenerated, initialProspectId = n
 
   if (step === 'success') {
     return (
-      <Sheet title="Cotización lista" onClose={onClose}>
+      <Sheet title={venta ? 'Venta' : 'Cotización'} onClose={onClose}>
         <SuccessView
           items={items}
+          venta={venta}
+          pdfLink={pdfLink}
+          prospectId={prospectId}
+          contactName={contactName}
           prospectName={prospectName}
           prospectEmail={prospectEmail}
-          prospectPhone={prospects.find(p => p.id === prospectId)?.phone ?? ''}
+          prospectPhone={initialPhone || prospects.find(p => p.id === prospectId)?.phone || ''}
           sellerName={profile?.full_name}
           pdfFile={pdfFile}
           onClose={onClose}
@@ -693,7 +742,7 @@ export default function QuoteModal({ onClose, onGenerated, initialProspectId = n
     <>
       <Sheet
         full
-        title="Nueva cotización"
+        title={venta ? '¿Qué se vendió?' : 'Cotizar'}
         onClose={onClose}
         footer={
           <>
@@ -722,13 +771,22 @@ export default function QuoteModal({ onClose, onGenerated, initialProspectId = n
                 {serverError}
               </div>
             )}
+            {items.length > 0 && sinCliente && (
+              <div style={{ fontSize: 14, color: 'var(--fg-secondary)', textAlign: 'center', marginBottom: 10 }}>Falta: escribe el cliente, arriba</div>
+            )}
             <Button variant="accent" size="lg" block icon="file-invoice" loading={submitting} disabled={!canSubmit} onClick={handleSubmit}>
-              {submitting ? 'Generando…' : 'Generar cotización'}
+              {submitting ? 'Guardando…' : venta ? 'Registrar venta' : 'Generar cotización'}
             </Button>
           </>
         }
       >
-        {/* Prospect picker */}
+        {/* Si viene de una visita o del embudo, el cliente ya se sabe */}
+        {initialProspectName ? (
+          <div style={{ fontSize: 15, color: 'var(--fg-secondary)', marginBottom: 16 }}>
+            Para <b style={{ color: 'var(--fg)' }}>{prospectName}</b>
+          </div>
+        ) : (
+          <>
         <Label>Cliente</Label>
         <div style={{ position: 'relative', marginBottom: 22 }}>
           <SearchInput
@@ -779,54 +837,13 @@ export default function QuoteModal({ onClose, onGenerated, initialProspectId = n
             </div>
           )}
         </div>
-
-        {/* Extra quote fields */}
-        <Label>Datos del documento</Label>
-        <div style={{ marginBottom: 6 }}>
-          <Field label="Nombre del encargado">
-            <input
-              className="k-input"
-              value={contactName}
-              onChange={e => setContactName(e.target.value)}
-              placeholder="Ej. Juan Pérez"
-            />
-          </Field>
-
-          <Field label="Forma de pago">
-            <select
-              className="k-input"
-              value={paymentSel}
-              onChange={e => setPaymentSel(e.target.value)}
-              style={{ color: paymentSel ? 'var(--fg)' : 'var(--fg-tertiary)' }}
-            >
-              <option value="">— Seleccionar —</option>
-              {PAYMENT_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
-            </select>
-            {paymentSel === 'Otro' && (
-              <input
-                className="k-input"
-                value={paymentOther}
-                onChange={e => setPaymentOther(e.target.value)}
-                placeholder="Especificar forma de pago…"
-                autoFocus
-              />
-            )}
-          </Field>
-
-          <Field label="Tiempo de entrega">
-            <input
-              className="k-input"
-              value={deliveryTime}
-              onChange={e => setDeliveryTime(e.target.value)}
-              placeholder="7 días hábiles"
-            />
-          </Field>
-        </div>
+          </>
+        )}
 
         {/* Items added */}
         {items.length > 0 && (
           <div style={{ marginBottom: 22 }}>
-            <Label>Productos en cotización ({items.length})</Label>
+            <Label>{venta ? 'Vendido' : 'En la cotización'} ({items.length})</Label>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {items.map(item => {
                 const disc = item.specialPrice != null ? 0 : (item.discountPct || 0)
@@ -995,26 +1012,8 @@ export default function QuoteModal({ onClose, onGenerated, initialProspectId = n
           </div>
         )}
 
-        {/* Paquete escolar */}
-        <button
-          onClick={() => setShowSchoolPkg(true)}
-          className="k-card k-card--lilac"
-          style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 12, minHeight: 72, marginBottom: 22 }}
-        >
-          <span className="k-iconbtn k-iconbtn--ink" aria-hidden="true">
-            <Icon name="school" size={22} />
-          </span>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 16, fontWeight: 600 }}>Paquete escolar de credenciales</div>
-            <div style={{ fontSize: 13, marginTop: 2, opacity: 0.8 }}>
-              Captura los alumnos y calcula todo automático
-            </div>
-          </div>
-          <Icon name="chevron-right" size={20} />
-        </button>
-
         {/* Catalog */}
-        <Label>Catálogo de productos</Label>
+        <Label>{venta ? 'Toca lo que se llevó' : 'Toca lo que quiere'}</Label>
         <SearchInput value={search} onChange={setSearch} placeholder="Buscar por nombre o SKU…" style={{ marginBottom: 10 }} />
         <Segmented
           size="lg" surface
@@ -1060,6 +1059,67 @@ export default function QuoteModal({ onClose, onGenerated, initialProspectId = n
             )
           })}
         </div>
+
+        {/* Extra quote fields */}
+        <Label style={{ marginTop: 26 }}>Pago y entrega</Label>
+        <div style={{ marginBottom: 6 }}>
+          <Field label="Nombre del encargado">
+            <input
+              className="k-input"
+              value={contactName}
+              onChange={e => setContactName(e.target.value)}
+              placeholder="Ej. Juan Pérez"
+            />
+          </Field>
+
+          <Field label="Forma de pago">
+            <select
+              className="k-input"
+              value={paymentSel}
+              onChange={e => setPaymentSel(e.target.value)}
+              style={{ color: paymentSel ? 'var(--fg)' : 'var(--fg-tertiary)' }}
+            >
+              <option value="">— Seleccionar —</option>
+              {PAYMENT_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+            </select>
+            {paymentSel === 'Otro' && (
+              <input
+                className="k-input"
+                value={paymentOther}
+                onChange={e => setPaymentOther(e.target.value)}
+                placeholder="Especificar forma de pago…"
+                autoFocus
+              />
+            )}
+          </Field>
+
+          <Field label="Tiempo de entrega">
+            <input
+              className="k-input"
+              value={deliveryTime}
+              onChange={e => setDeliveryTime(e.target.value)}
+              placeholder="7 días hábiles"
+            />
+          </Field>
+        </div>
+
+        {/* Paquete escolar */}
+        <button
+          onClick={() => setShowSchoolPkg(true)}
+          className="k-card k-card--lilac"
+          style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 12, minHeight: 72, marginBottom: 22 }}
+        >
+          <span className="k-iconbtn k-iconbtn--ink" aria-hidden="true">
+            <Icon name="school" size={22} />
+          </span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 16, fontWeight: 600 }}>Paquete escolar de credenciales</div>
+            <div style={{ fontSize: 13, marginTop: 2, opacity: 0.8 }}>
+              Captura los alumnos y calcula todo automático
+            </div>
+          </div>
+          <Icon name="chevron-right" size={20} />
+        </button>
       </Sheet>
 
       {showSchoolPkg && (

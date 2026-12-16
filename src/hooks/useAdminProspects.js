@@ -11,8 +11,8 @@ function fmtLast(ts) {
   return `Hace ${Math.floor(diff / 30)} mes${Math.floor(diff / 30) > 1 ? 'es' : ''}`
 }
 
-/** soloActivos: sin los archivados (app de vendedores). El admin ve todos. */
-export function useAdminProspects({ soloActivos = false } = {}) {
+/** alcance: 'nuevos' (lo que ven los vendedores), 'anteriores' (archivados) o todos. */
+export function useAdminProspects({ alcance } = {}) {
   const [prospects, setProspects] = useState([])
   const [loading,   setLoading]   = useState(true)
 
@@ -30,14 +30,15 @@ export function useAdminProspects({ soloActivos = false } = {}) {
       .select(`
         id, name, company, contact, phone, email, address,
         lat, lng, stage_id, value, notes,
-        health, days_in_stage, stage_entered_at, last_contact_at,
+        health, days_in_stage, stage_entered_at, last_contact_at, next_action, next_at,
         created_at, updated_at,
         owner:profiles (
           id, full_name, initials, avatar_color
         )
       `)
       .order('created_at', { ascending: false })
-    if (soloActivos) consulta = consulta.is('archived_at', null)
+    if (alcance === 'nuevos')     consulta = consulta.is('archived_at', null)
+    if (alcance === 'anteriores') consulta = consulta.not('archived_at', 'is', null)
 
     const [{ data, error }, { data: visits }, { data: quotes }] = await Promise.all([
       consulta,
@@ -113,6 +114,8 @@ export function useAdminProspects({ soloActivos = false } = {}) {
         last:            fmtLast(lastContact),
         last_contact_at: lastContact,
         created_at:      p.created_at,
+        next_action:     p.next_action,
+        next_at:         p.next_at,
         owner:       p.owner?.initials     || '?',
         owner_id:    p.owner?.id           || null,
         owner_name:  p.owner?.full_name    || 'Sin asignar',
@@ -123,7 +126,7 @@ export function useAdminProspects({ soloActivos = false } = {}) {
 
     setProspects(mapped)
     setLoading(false)
-  }, [soloActivos])
+  }, [alcance])
 
   useEffect(() => { fetch() }, [fetch])
 

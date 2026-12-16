@@ -592,7 +592,8 @@ const errorRing = { boxShadow: 'inset 0 0 0 2px var(--coral)' }
 // ─── Main view ────────────────────────────────────────────────────────────────
 export default function ProspectsView() {
   const { stages, stageById } = useStages()
-  const { prospects, loading: loadingProspects, reload } = useAdminProspects()
+  const [alcance, setAlcance] = useState('nuevos')
+  const { prospects, loading: loadingProspects, reload } = useAdminProspects({ alcance })
   const { sellers }  = useSellers()
   const [search,      setSearch]      = useState('')
   const [stageFilter, setStageFilter] = useState('all')
@@ -707,6 +708,8 @@ export default function ProspectsView() {
         {/* Filters bar */}
         <div className="prv-toolbar">
 
+          <Segmented surface value={alcance} onChange={setAlcance}
+            options={[{ id: 'nuevos', label: 'Esfuerzo actual' }, { id: 'anteriores', label: 'Anteriores' }]} />
           {/* Acciones primarias — siempre visibles */}
           <Button size="sm" icon="plus" onClick={() => { setShowNew(true); setSelected(null) }}>
             Nuevo prospecto

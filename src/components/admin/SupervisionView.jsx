@@ -46,7 +46,7 @@ function useFieldDay(dateStr) {
     if (!supabase) { setState(s => ({ ...s, loading: false })); return }
     const { from, to } = dayBounds(dateStr)
 
-    const [profilesRes, goalsRes, visitsRes, prospectsRes, quotesRes, tasksRes] = await Promise.all([
+    const [profilesRes, goalsRes, visitsRes, prospectsRes, quotesRes, tasksRes, rutasRes] = await Promise.all([
       supabase.from('profiles').select('id, full_name, initials, avatar_color, role').order('full_name'),
       supabase.from('seller_goals').select('seller_id, goal_visitas, goal_prospectos').eq('period', 'Día'),
       supabase.from('visits')
@@ -60,6 +60,8 @@ function useFieldDay(dateStr) {
         .lte('due_date', dateStr)
         .or(`done_at.is.null,done_at.gte.${from}`)
         .order('due_date', { ascending: true }),
+      supabase.from('v_rutas').select('seller_id, titulo, sector_code, turno, paradas, hechas')
+        .eq('fecha', dateStr).neq('status', 'cancelada').not('seller_id', 'is', null),
     ])
 
     const error = profilesRes.error || visitsRes.error
@@ -78,6 +80,7 @@ function useFieldDay(dateStr) {
     const newBy = countBy(prospectsRes.data, 'owner_id')
     const quotesBy = countBy(quotesRes.data, 'seller_id')
     const tasks = tasksRes.data || []
+    const rutas = rutasRes.data || []
 
     const sellers = (profilesRes.data || []).filter(p => p.role !== 'admin').map(p => {
       const mine = visits.filter(v => v.seller_id === p.id)
@@ -97,8 +100,11 @@ function useFieldDay(dateStr) {
         quotes:       quotesBy[p.id] || 0,
         pending:      myTasks.length,
         overdue:      myTasks.filter(t => t.due_date < dateStr).length,
+        rutas:        rutas.filter(r => r.seller_id === p.id),
+        citas:        field.filter(v => v.outcome === 'cita').length,
+        ventas:       field.filter(v => v.outcome === 'venta').length,
       }
-    })
+    }).sort((a, b) => (b.rutas.length - a.rutas.length) || (b.visits - a.visits))
 
     // Fotos privadas: enlaces firmados de una hora
     const paths = visits.map(v => v.photo_path).filter(Boolean)
@@ -238,7 +244,10 @@ function SellerRow({ s, selected, onSelect }) {
           track={selected ? 'rgba(255,255,255,0.16)' : 'var(--bg-tertiary)'} />
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {s.rutas.map(r => <Pill key={r.titulo} tone={selected ? 'on-ink' : 'sky'} icon="navigation">{r.sector_code} · {r.hechas}/{r.paradas} puertas</Pill>)}
         {idle && <Pill tone="warning">Sin actividad</Pill>}
+        {s.ventas > 0 && <Pill tone="accent" icon="star">{s.ventas} venta{s.ventas > 1 ? 's' : ''}</Pill>}
+        {s.citas > 0 && <Pill tone={selected ? 'on-ink' : undefined}>{s.citas} cita{s.citas > 1 ? 's' : ''}</Pill>}
         {s.flagged > 0 && <Pill tone="coral" icon="alert-triangle">{s.flagged} con alerta</Pill>}
         <Pill tone={selected ? 'on-ink' : undefined}>{s.newProspects}/{s.goalNew} nuevos</Pill>
         {s.quotes > 0 && <Pill tone={selected ? 'on-ink' : undefined}>{s.quotes} cotiz.</Pill>}
@@ -360,11 +369,14 @@ export default function SupervisionView() {
   }, [])
 
   const total    = sellers.reduce((n, s) => n + s.visits, 0)
-  const goal     = sellers.reduce((n, s) => n + s.goalVisits, 0)
+  const goal     = (sellers.some(s => s.rutas.length) ? sellers.filter(s => s.rutas.length) : sellers).reduce((n, s) => n + s.goalVisits, 0)
   const verified = sellers.reduce((n, s) => n + s.verified, 0)
   const flagged  = sellers.reduce((n, s) => n + s.flagged, 0)
   const active   = sellers.filter(s => s.visits > 0).length
-  const idle     = sellers.filter(s => s.visits === 0)
+  // "Le toca salir" = tiene ruta ese día. Sin ninguna ruta asignada, son todos.
+  const conRuta  = sellers.filter(s => s.rutas.length > 0)
+  const enTurno  = conRuta.length ? sellers.filter(s => s.rutas.length > 0 || s.visits > 0) : sellers
+  const idle     = enTurno.filter(s => s.visits === 0)
 
   async function removeTask(t) {
     await supabase.from('tasks').delete().eq('id', t.id)
@@ -391,7 +403,7 @@ export default function SupervisionView() {
 
       {/* Resumen */}
       <div className="sv-tiles">
-        <Tile tone="ink" value={loading ? '–' : `${active}/${sellers.length}`} label="Vendedores en campo"
+        <Tile tone="ink" value={loading ? '–' : `${active}/${enTurno.length}`} label="Vendedores en campo"
           sub={idle.length ? `Sin check-in: ${idle.map(s => s.name.split(' ')[0]).join(', ')}` : 'Todos con actividad'} />
         <Tile value={loading ? '–' : total} label="Visitas" sub={`Meta del equipo: ${goal}`} />
         <Tile tone="accent" value={loading ? '–' : (total ? `${Math.round((verified / total) * 100)}%` : '—')} label="Verificadas" sub={`${verified} de ${total}`} />
@@ -402,7 +414,7 @@ export default function SupervisionView() {
         {/* Vendedores */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div className="k-display" style={{ fontSize: 20, fontWeight: 700, margin: '0 4px' }}>Equipo</div>
-          {sellers.map(s => (
+          {enTurno.map(s => (
             <SellerRow key={s.id} s={s} selected={sellerId === s.id} onSelect={() => setSellerId(id => id === s.id ? null : s.id)} />
           ))}
           {!loading && sellers.length === 0 && <Card style={{ color: 'var(--fg-secondary)' }}>Aún no hay vendedores.</Card>}

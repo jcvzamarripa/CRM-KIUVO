@@ -13,7 +13,6 @@ const PROSPECTS_CACHE_KEY = 'kiuvo_prospects_cache'
 const NEAR_M = 200
 
 const TYPES = [
-  { id: 'visit',    label: 'Visita',   icon: 'map-pin' },
   { id: 'call',     label: 'Llamada',  icon: 'phone' },
   { id: 'whatsapp', label: 'WhatsApp', icon: 'brand-whatsapp' },
   { id: 'email',    label: 'Email',    icon: 'mail' },
@@ -48,7 +47,7 @@ function readCache() {
   try { return JSON.parse(localStorage.getItem(PROSPECTS_CACHE_KEY) || '[]') } catch { return [] }
 }
 
-export default function CheckInModal({ onClose, onSaved, initialProspect = null, initialType = 'visit' }) {
+export default function CheckInModal({ onClose, onSaved, initialProspect = null, initialType = 'call' }) {
   const { user } = useAuth()
   const isOnline = useOnlineStatus()
 
@@ -243,7 +242,7 @@ export default function CheckInModal({ onClose, onSaved, initialProspect = null,
       }
     >
       {/* Tipo */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: 22 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 22 }}>
         {TYPES.map(t => (
           <Chip key={t.id} selected={type === t.id} onClick={() => setType(t.id)}
             style={{ flexDirection: 'column', gap: 4, minHeight: 64, padding: '8px 4px', borderRadius: 'var(--r-md)', fontSize: 13 }}>

@@ -51,7 +51,7 @@ function StageDot({ color }) {
 
 // ── Main ──────────────────────────────────────────────────────────
 export default function WhatsAppModal({ onClose }) {
-  const { prospects } = useAdminProspects({ soloActivos: true })
+  const { prospects } = useAdminProspects({ alcance: 'nuevos' })
   const [search, setSearch]         = useState('')
   const [selected, setSelected]     = useState(null)   // prospect id
   const [templateId, setTemplateId] = useState('followup')

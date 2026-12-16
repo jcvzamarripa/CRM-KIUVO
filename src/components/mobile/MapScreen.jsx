@@ -4,10 +4,10 @@ import Icon from '../shared/Icon'
 import { Card, Pill, Empty, Bone } from '../ui'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
-import { RESULTADOS, pinHtml } from '../../lib/resultados'
+import { RESULTADO_POR_ID, RESULTADO_DE_ETAPA, pinHtml } from '../../lib/resultados'
+import { siguientePaso, porFecha } from '../../lib/siguiente'
 
-const STAGE_PRIORITY = { cierre: 5, negociacion: 4, cotizacion: 3, presentacion: 2, prospeccion: 1 }
-const DEFAULT_CENTER = [20.5888, -100.3895]
+const DEFAULT_CENTER = [21.8818, -102.2916]
 
 // ─── MapView ──────────────────────────────────────────────────────────────────
 
@@ -74,7 +74,7 @@ function MapView({ prospects, routeProspects }) {
       const s = STAGE_BY_ID[pin.stage_id] ?? STAGE_BY_ID['prospeccion']
       const icon = Lf.divIcon({
         className: '',
-        html: pinHtml(pin.resultado, { fondo: s.color, size: 32 }),
+        html: pinHtml(RESULTADO_DE_ETAPA[pin.stage_id], { fondo: s.color, size: 32 }),
         iconSize: [32, 32], iconAnchor: [16, 16], popupAnchor: [0, -18],
       })
       const marker = Lf.marker([pin.lat, pin.lng], { icon }).addTo(map)
@@ -87,7 +87,7 @@ function MapView({ prospects, routeProspects }) {
       pAddr.textContent = pin.address || ''
       pAddr.style.cssText = 'font-size:13px;color:#4A4A47;margin-bottom:8px'
       const pStage = document.createElement('span')
-      pStage.textContent = s.label
+      pStage.textContent = siguientePaso(pin)?.texto || s.label
       pStage.style.cssText = `font-size:12px;font-weight:600;color:#0E0E0E;background:${s.color}33;padding:4px 10px;border-radius:99px`
       popup.append(pName, pAddr, pStage)
       marker.bindPopup(popup, { maxWidth: 240 })
@@ -128,29 +128,14 @@ export default function MapScreen() {
 
   const load = useCallback(async () => {
     setLoading(true)
-    const [{ data }, { data: visitas }] = await Promise.all([
-      supabase
-        .from('prospects')
-        .select('id, name, stage_id, address, lat, lng, value')
-        .eq('owner_id', user.id)
-        .is('archived_at', null)
-        .not('lat', 'is', null)
-        .not('lng', 'is', null),
-      supabase
-        .from('visits')
-        .select('prospect_id, outcome')
-        .eq('seller_id', user.id)
-        .not('outcome', 'is', null)
-        .not('prospect_id', 'is', null)
-        .order('created_at', { ascending: false }),
-    ])
-    const ultimo = {}
-    visitas?.forEach(v => { ultimo[v.prospect_id] ??= v.outcome })
-    const resultado = p =>
-      p.stage_id === 'cierre' ? 'venta'
-      : p.stage_id === 'repositorio' ? 'no_interesa'
-      : ultimo[p.id] || (p.stage_id === 'cotizacion' || p.stage_id === 'negociacion' ? 'cotizacion' : null)
-    setProspects((data ?? []).map(p => ({ ...p, resultado: resultado(p) })))
+    const { data } = await supabase
+      .from('prospects')
+      .select('id, name, stage_id, address, lat, lng, value, next_action, next_at')
+      .eq('owner_id', user.id)
+      .is('archived_at', null)
+      .not('lat', 'is', null)
+      .not('lng', 'is', null)
+    setProspects(data ?? [])
     setLoading(false)
   }, [user.id])
 
@@ -169,10 +154,11 @@ export default function MapScreen() {
     return () => { supabase.removeChannel(ch) }
   }, [user.id, load])
 
-  // Route: most-advanced stage first, up to 8 stops
+  // Lo que toca atender primero, hasta 8 paradas
   const routeProspects = prospects
     .filter(p => p.stage_id !== 'cierre' && p.stage_id !== 'repositorio')
-    .sort((a, b) => (STAGE_PRIORITY[b.stage_id] ?? 0) - (STAGE_PRIORITY[a.stage_id] ?? 0))
+    .filter(p => p.next_at)
+    .sort(porFecha)
     .slice(0, 8)
 
   const mapsUrl = routeProspects.length
@@ -184,7 +170,7 @@ export default function MapScreen() {
 
       {/* Header */}
       <div className="k-screenhead" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
-        <div className="k-screenhead__title">Mapa de prospectos</div>
+        <div className="k-screenhead__title">Mi mapa</div>
         <div style={{ fontSize: 14, color: 'var(--fg-secondary)' }}>
           {loading
             ? 'Cargando…'
@@ -202,7 +188,7 @@ export default function MapScreen() {
           <div style={{ position: 'absolute', inset: 0, zIndex: 1000, background: 'var(--surface)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Empty icon="map-2">
               <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--fg)' }}>Sin ubicaciones registradas</div>
-              <div style={{ fontSize: 14, marginTop: 4 }}>Agrega la dirección al crear un prospecto para verlo aquí</div>
+              <div style={{ fontSize: 14, marginTop: 4 }}>Cada negocio que registres en la calle aparece aquí</div>
             </Empty>
           </div>
         )}
@@ -210,18 +196,19 @@ export default function MapScreen() {
 
       {/* Legend */}
       <div style={{ margin: '12px 14px 0', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {RESULTADOS.map(r => (
-          <Pill key={r.id} icon={r.icon} style={{ background: r.color, color: r.tinta }}>{r.label}</Pill>
-        ))}
+        {['prospeccion', 'presentacion', 'cotizacion', 'cierre', 'repositorio'].map(id => {
+          const r = RESULTADO_POR_ID[RESULTADO_DE_ETAPA[id]]
+          return <Pill key={id} icon={r.icon} style={{ background: r.color, color: r.tinta }}>{r.label}</Pill>
+        })}
       </div>
 
       {/* Route card */}
       <Card style={{ margin: '14px 14px 0' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8 }}>
           <div style={{ minWidth: 0 }}>
-            <div className="k-h2">Ruta sugerida</div>
+            <div className="k-h2">Por atender</div>
             <div style={{ fontSize: 13, color: 'var(--fg-secondary)', marginTop: 2 }}>
-              {loading ? '…' : `${routeProspects.length} parada${routeProspects.length !== 1 ? 's' : ''} · por prioridad de etapa`}
+              {loading ? '…' : `${routeProspects.length} parada${routeProspects.length !== 1 ? 's' : ''} · lo más urgente primero`}
             </div>
           </div>
           {mapsUrl && (
@@ -236,7 +223,7 @@ export default function MapScreen() {
           <SkeletonRoute />
         ) : routeProspects.length === 0 ? (
           <div style={{ padding: '12px 0', fontSize: 15, color: 'var(--fg-secondary)' }}>
-            Agrega prospectos con dirección para ver la ruta
+            Nada pendiente por ahora
           </div>
         ) : (
           <div>

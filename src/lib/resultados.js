@@ -1,15 +1,22 @@
-// Resultados de una visita: mismos ids que visits.outcome en la base.
-// `etapa` es a donde la base mueve al prospecto (ver etapa_de_resultado).
+// Lo que sigue después de tocar una puerta. Los ids son los de visits.outcome;
+// la base decide con ellos la etapa del embudo (ver etapa_de_resultado).
+//   accion = lo que el vendedor elige      label = cómo se lee ya registrado
 export const RESULTADOS = [
-  { id: 'cita',        label: 'Agendó cita',            icon: 'calendar-time',  tone: 'lilac',   color: '#B4A5F5', tinta: '#0E0E0E', etapa: 'Presentación' },
-  { id: 'cotizacion',  label: 'Pidió cotización',       icon: 'file-invoice',   tone: 'sky',     color: '#185FA5', tinta: '#FFFFFF', etapa: 'Cotización' },
-  { id: 'venta',       label: 'Venta cerrada',          icon: 'star',           tone: 'success', color: '#1D9E75', tinta: '#FFFFFF', etapa: 'Cierre' },
-  { id: 'volver',      label: 'Hay que volver',         icon: 'alert-triangle', tone: 'warning', color: '#EF9F27', tinta: '#0E0E0E', etapa: 'Prospección' },
-  { id: 'no_estaba',   label: 'No estaba el encargado', icon: 'clock',          tone: undefined, color: '#6B6B67', tinta: '#FFFFFF', etapa: null },
-  { id: 'no_interesa', label: 'No le interesa',         icon: 'x',              tone: 'coral',   color: '#F26B5E', tinta: '#0E0E0E', etapa: null },
+  { id: 'venta',       accion: 'Vender ahora',      label: 'Venta',          icon: 'star',           tone: 'success', color: '#1D9E75', tinta: '#FFFFFF', etapa: 'Vendido' },
+  { id: 'cotizacion',  accion: 'Cotizar',           label: 'Cotización',     icon: 'file-invoice',   tone: 'sky',     color: '#185FA5', tinta: '#FFFFFF', etapa: 'Por cotizar' },
+  { id: 'cita',        accion: 'Agendar cita',      label: 'Cita',           icon: 'calendar-time',  tone: 'lilac',   color: '#8F7BEA', tinta: '#FFFFFF', etapa: 'Cita' },
+  { id: 'volver',      accion: 'Volver otro día',   label: 'Volver',         icon: 'alert-triangle', tone: 'warning', color: '#EF9F27', tinta: '#0E0E0E', etapa: 'Por volver' },
+  { id: 'no_estaba',   accion: 'No estaba, volver', label: 'No estaba',      icon: 'clock',          tone: 'warning', color: '#6B6B67', tinta: '#FFFFFF', etapa: 'Por volver' },
+  { id: 'no_interesa', accion: 'No le interesa',    label: 'No le interesa', icon: 'x',              tone: 'coral',   color: '#F26B5E', tinta: '#0E0E0E', etapa: null },
 ]
 
 export const RESULTADO_POR_ID = Object.fromEntries(RESULTADOS.map(r => [r.id, r]))
+
+/** Con qué icono se pinta en el mapa un prospecto según su etapa. */
+export const RESULTADO_DE_ETAPA = {
+  prospeccion: 'volver', presentacion: 'cita', cotizacion: 'cotizacion',
+  negociacion: 'cotizacion', cierre: 'venta', repositorio: 'no_interesa',
+}
 
 export const MOTIVOS = ['Precio', 'Ya tiene proveedor', 'No lo necesita', 'No decide él', 'Otro']
 

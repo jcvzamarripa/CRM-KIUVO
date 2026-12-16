@@ -1,11 +1,9 @@
-import React, { useState, useRef, useEffect, Suspense, lazy } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import Icon from '../shared/Icon'
 import { Card, Pill, Button, Chip, Empty, Bone, Segmented, ProgressBar } from '../ui'
-import RegistroParada from './RegistroParada'
+import RegistroVisita from './RegistroVisita'
 import { useMiRuta } from '../../hooks/useMiRuta'
 import { RESULTADOS, RESULTADO_POR_ID, pinHtml } from '../../lib/resultados'
-
-const QuoteModal = lazy(() => import('./QuoteModal'))
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 const TURNOS = {
@@ -197,11 +195,10 @@ function MapaDeRuta({ paradas, onTocar, alto = 300, miPos, destino }) {
 export default function RouteScreen() {
   const {
     rutas, ruta, rutaId, setRutaId, paradas,
-    loading, error, reload, aplicarRegistro, corregirTurno,
+    loading, error, reload, aplicarRegistro,
   } = useMiRuta()
 
   const [abierta,     setAbierta]     = useState(null)   // parada abierta
-  const [cotizar,     setCotizar]     = useState(null)   // prospecto a cotizar
   const [filtro,      setFiltro]      = useState('pendientes')
   const [mapaGrande,  setMapaGrande]  = useState(false)
   const [miPos,       setMiPos]       = useState(null)
@@ -432,7 +429,7 @@ export default function RouteScreen() {
 
       {/* Barra fija: a dónde va ahora y cómo llegar, sin tener que
           buscarlo en la lista. Va encima de la navegación de abajo. */}
-      {ruta && siguiente && !abierta && !cotizar && (
+      {ruta && siguiente && !abierta && (
         <div style={{
           position: 'fixed', left: 10, right: 10, bottom: 96, zIndex: 400,
           background: 'var(--surface)', borderRadius: 'var(--r-lg)',
@@ -471,31 +468,17 @@ export default function RouteScreen() {
         const parada = paradas.find(p => p.id === abierta.id) || abierta
         const otra = paradas.find(p => p.status !== 'hecha' && p.id !== parada.id) || null
         return (
-          <RegistroParada
+          <RegistroVisita
             key={parada.id}
-            parada={parada}
-            miPos={miPos}
+            lugar={{ ...parada, miPos }}
             siguiente={otra}
-            comoLlegar={parada.lat != null ? urlComoLlegar(parada.lat, parada.lng) : null}
             onCerrar={() => setAbierta(null)}
             onSiguiente={() => setAbierta(otra)}
             onRegistrada={aplicarRegistro}
-            onCotizar={prospecto => { setAbierta(null); setCotizar(prospecto) }}
-            onCorregirTurno={corregirTurno}
           />
         )
       })()}
 
-      {cotizar && (
-        <Suspense fallback={null}>
-          <QuoteModal
-            initialProspectId={cotizar.id}
-            initialProspectName={cotizar.name}
-            initialContactName={cotizar.contact || ''}
-            onClose={() => setCotizar(null)}
-          />
-        </Suspense>
-      )}
     </div>
   )
 }

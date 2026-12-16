@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react'
 import Icon from '../shared/Icon'
 import { RESULTADO_POR_ID, pinHtml } from '../../lib/resultados'
+import { localDateStr, relativeDay } from '../../lib/dates'
 import { Card, Pill, Button, Avatar, Empty, Bone, SearchInput, Segmented } from '../ui'
 import { useTerritory } from '../../hooks/useTerritory'
 import { useSellers } from '../../hooks/useSellers'
@@ -359,14 +360,16 @@ export default function TerritoryView() {
     setAviso(err ? { tipo: 'error', texto: err } : null)
   }
 
-  async function handleAsignarRuta(r, sellerId) {
+  async function handleAsignarRuta(r, sellerId, dia) {
     setGuardando(r.id)
-    const { error: err } = await asignarRuta(r.id, sellerId)
+    // Una ruta armada hace días se trabaja desde hoy, no en su fecha vieja
+    const fecha = dia || (r.fecha < localDateStr() ? localDateStr() : r.fecha)
+    const { error: err } = await asignarRuta(r.id, sellerId, fecha)
     setGuardando(null)
     if (err) { setAviso({ texto: err }); return }
     setAviso(null)
     // Refleja el cambio sin recargar toda la lista
-    setRutas(prev => prev.map(x => x.id === r.id ? { ...x, seller_id: sellerId } : x))
+    setRutas(prev => prev.map(x => x.id === r.id ? { ...x, seller_id: sellerId, fecha } : x))
   }
 
   async function handleGenerarRutas() {
@@ -630,7 +633,7 @@ export default function TerritoryView() {
                             <Pill>{r.paradas} puertas</Pill>
                           </span>
                           <span style={{ display: 'block', fontSize: 12.5, color: 'var(--fg-secondary)', marginTop: 4 }}>
-                            {v ? v.name : 'Sin vendedor'}
+                            {v ? `${v.name} · ${relativeDay(r.fecha).toLowerCase()}` : 'Sin vendedor'}
                             {' · '}{(r.metros / 1000).toFixed(1)} km · {r.calles} calles
                           </span>
                           <Avance visitados={r.hechas} objetivo={r.paradas} />
@@ -642,6 +645,9 @@ export default function TerritoryView() {
                       {/* El vendedor se asigna a la RUTA, no al sector: así
                           caben dos personas en el mismo sector el mismo día */}
                       <div className="tv-assign">
+                        <input type="date" className="k-input k-input--sm k-input--pill" aria-label="Día de la ruta"
+                          value={r.fecha < localDateStr() ? localDateStr() : r.fecha} min={localDateStr()} style={{ width: 'auto' }}
+                          onChange={e => e.target.value && handleAsignarRuta(r, r.seller_id, e.target.value)} />
                         {sellers.map(sv => (
                           <Button
                             key={sv.id}

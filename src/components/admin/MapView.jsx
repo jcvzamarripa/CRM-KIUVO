@@ -198,12 +198,13 @@ function SidebarList({ prospects, selected, setSelected, setHovered, sellerColor
 export default function MapView() {
   const [sellerFilter, setSellerFilter] = useState('Todos')
   const [healthFilter, setHealthFilter] = useState('Todos')
-  const [colorBy,      setColorBy]      = useState('health')
+  const [colorBy,      setColorBy]      = useState('stage')
   const [hovered,      setHovered]      = useState(null)
   const [selected,     setSelected]     = useState(null)
 
   const { sellers: sellerList } = useSellers()
-  const { prospects: allProspects } = useAdminProspects()
+  const [alcance, setAlcance] = useState('nuevos')
+  const { prospects: allProspects } = useAdminProspects({ alcance })
 
   const sellerColor = init => sellerList.find(s => s.init === init)?.color || '#888780'
   const sellerName  = init => sellerList.find(s => s.init === init)?.name  || init
@@ -229,6 +230,8 @@ export default function MapView() {
 
       {/* ── Toolbar ── */}
       <div className="mv-toolbar">
+        <Segmented surface value={alcance} onChange={setAlcance}
+          options={[{ id: 'nuevos', label: 'Esfuerzo actual' }, { id: 'anteriores', label: 'Anteriores' }]} />
         <Pill icon="map-pin" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>{prospects.length} prospectos</Pill>
         <Pill icon="target" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>{fmt(totalValue)} potencial</Pill>
         {atRisk > 0 && <Pill tone="warning" icon="alert-triangle">{atRisk} en riesgo</Pill>}

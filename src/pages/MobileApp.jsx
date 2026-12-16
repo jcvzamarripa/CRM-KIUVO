@@ -5,6 +5,8 @@ import BottomNav from '../components/mobile/BottomNav'
 import Dashboard from '../components/mobile/Dashboard'
 import Kanban from '../components/mobile/Kanban'
 import CheckInModal from '../components/mobile/CheckInModal'
+import CheckInRapido from '../components/mobile/CheckInRapido'
+import RegistroVisita from '../components/mobile/RegistroVisita'
 import NewProspectModal from '../components/mobile/NewProspectModal'
 import NotificationsPanel from '../components/mobile/NotificationsPanel'
 import WhatsAppModal from '../components/mobile/WhatsAppModal'
@@ -15,6 +17,8 @@ import MapScreen from '../components/mobile/MapScreen'
 import Icon from '../components/shared/Icon'
 import { Card, Empty } from '../components/ui'
 import { useAuth } from '../contexts/AuthContext'
+import { supabase } from '../lib/supabase'
+import { lugarDeProspecto } from '../lib/siguiente'
 
 // Carga lazy: react-pdf (~1.4 MB) solo cuando el usuario abre el módulo de cotizaciones
 const QuoteModal         = lazy(() => import('../components/mobile/QuoteModal'))
@@ -47,7 +51,10 @@ function MenuRow({ icon, title, sub, onClick, danger }) {
 
 export default function MobileApp({ dark, onToggleDark }) {
   const [screen, setScreen] = useState('inicio')
-  const [checkIn, setCheckIn] = useState(null)   // null | { prospect, type }
+  const [llamada, setLlamada] = useState(false)
+  const [eligiendo, setEligiendo] = useState(false)   // check-in rápido: ¿en qué negocio estás?
+  const [registro, setRegistro] = useState(null)      // negocio que se está registrando
+  const [cotizar, setCotizar] = useState(null)        // { prospect, venta }
   const [refreshKey, setRefreshKey] = useState(0)
   const [showNewProspect, setShowNewProspect] = useState(false)
   const [showNotifications, setShowNotifications] = useState(false)
@@ -66,6 +73,17 @@ export default function MobileApp({ dark, onToggleDark }) {
     if (stage) setKanbanJump({ stage, ts: Date.now() })
     setScreen(s)
   }
+  const refrescar = () => setRefreshKey(k => k + 1)
+
+  async function abrirTarea(t) {
+    const { data: p } = await supabase.from('prospects')
+      .select('id, name, stage_id, contact, phone, address, lat, lng, business_id, next_action, next_at')
+      .eq('id', t.prospect_id).maybeSingle()
+    if (!p) return
+    if (t.kind === 'quote') setCotizar({ prospect: p, venta: p.stage_id === 'cierre' })
+    else setRegistro(lugarDeProspecto(p))
+  }
+
   const goAgenda = () => setScreen('agenda')
   const openAgendaEvent = ev => { setAgendaEvent(ev); setScreen('agenda') }
   const scheduleReactivation = (client) => {
@@ -80,7 +98,9 @@ export default function MobileApp({ dark, onToggleDark }) {
       dark={dark}
       onToggleDark={onToggleDark}
       onOpenKanban={goKanban}
-      onRegisterVisit={() => setCheckIn({ type: 'call' })}
+      onRegisterVisit={() => setLlamada(true)}
+      onOpenRuta={() => setScreen('ruta')}
+      onOpenTask={abrirTarea}
       refreshKey={refreshKey}
       onNewProspect={() => setShowNewProspect(true)}
       onOpenNotifications={() => setShowNotifications(true)}
@@ -92,7 +112,7 @@ export default function MobileApp({ dark, onToggleDark }) {
       unreadCount={notifications.unreadCount}
     />
   else if (screen === 'embudo')
-    content = <Kanban jumpTo={kanbanJump} onCheckIn={prospect => setCheckIn({ prospect })} onOpenNotifications={() => setShowNotifications(true)} unreadCount={notifications.unreadCount} />
+    content = <Kanban jumpTo={kanbanJump} refreshKey={refreshKey} onCheckIn={p => setRegistro(lugarDeProspecto(p))} onOpenNotifications={() => setShowNotifications(true)} unreadCount={notifications.unreadCount} />
   else if (screen === 'ruta')
     content = <Suspense fallback={null}><RouteScreen /></Suspense>
   else if (screen === 'mapa')
@@ -135,15 +155,31 @@ export default function MobileApp({ dark, onToggleDark }) {
       <BottomNav
         active={screen}
         onChange={id => { setMasSubScreen(null); setScreen(id) }}
-        onCheckIn={() => { setMasSubScreen(null); setScreen('ruta') }}
+        onCheckIn={() => setEligiendo(true)}
       />
-      {checkIn && (
-        <CheckInModal
-          initialProspect={checkIn.prospect}
-          initialType={checkIn.type}
-          onClose={() => setCheckIn(null)}
-          onSaved={() => setRefreshKey(k => k + 1)}
+      {llamada && (
+        <CheckInModal initialType="call" onClose={() => setLlamada(false)} onSaved={refrescar} />
+      )}
+      {eligiendo && (
+        <CheckInRapido
+          onClose={() => setEligiendo(false)}
+          onElegir={lugar => { setEligiendo(false); setRegistro(lugar) }}
         />
+      )}
+      {registro && (
+        <RegistroVisita lugar={registro} onRegistrada={refrescar} onCerrar={() => { setRegistro(null); refrescar() }} />
+      )}
+      {cotizar && (
+        <Suspense fallback={null}>
+          <QuoteModal
+            venta={cotizar.venta}
+            initialProspectId={cotizar.prospect.id}
+            initialProspectName={cotizar.prospect.name}
+            initialContactName={cotizar.prospect.contact || ''}
+            initialPhone={cotizar.prospect.phone || ''}
+            onClose={() => { setCotizar(null); refrescar() }}
+          />
+        </Suspense>
       )}
       {showNewProspect   && <NewProspectModal  onClose={() => setShowNewProspect(false)} />}
       {showNotifications && (

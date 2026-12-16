@@ -86,7 +86,7 @@ function useReportCharts() {
       )
 
       // 3. Prospectos por etapa
-      const { data: prox } = await supabase.from('prospects').select('stage_id')
+      const { data: prox } = await supabase.from('prospects').select('stage_id').is('archived_at', null)
       const map = {}
       STAGES.forEach(s => { map[s.id] = 0 })
       ;(prox || []).forEach(p => { if (map[p.stage_id] !== undefined) map[p.stage_id]++ })

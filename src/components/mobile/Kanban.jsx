@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react'
 import Icon from '../shared/Icon'
-import { Button, IconButton, Card, Pill, Chip, Sheet, Label, Segmented, SearchInput, Field, Empty, Bone, ProgressBar } from '../ui'
+import { Button, IconButton, Card, Pill, Chip, Sheet, Label, Segmented, SearchInput, Field, Empty, Bone } from '../ui'
 import { STAGES, STAGE_BY_ID } from '../../constants/stages'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
@@ -8,6 +8,7 @@ import { useToast } from '../../contexts/ToastContext'
 import { useStages } from '../../contexts/StagesContext'
 import { downloadStoredPDF } from '../../hooks/useQuoteHistory'
 import { saveFile } from '../../lib/saveFile'
+import { siguientePaso, porFecha, telefono10 } from '../../lib/siguiente'
 // PDF: importación dinámica para no bloquear la carga inicial del seller
 
 // Lazy: evita cargar react-pdf (~1.4 MB) hasta que el usuario abre cotizaciones
@@ -48,11 +49,6 @@ function normalize(row, visitCounts = {}) {
 
 const QUOTE_STATUS_LABEL = { sent: 'Propuesta', approved: 'Cotización final', rejected: 'Rechazada', draft: 'Borrador' }
 const QUOTE_STATUS_TONE  = { sent: 'sky', approved: 'success', rejected: 'coral' }
-const HEALTH_PILL = {
-  amber: { tone: 'warning', label: 'En riesgo' },
-  red:   { tone: 'coral',   label: 'Estancado' },
-}
-
 const ellipsis = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
 
 function Spin({ size = 18 }) {
@@ -126,7 +122,7 @@ function AddProspectModal({ stage, onClose, onSave }) {
       <Field label="Empresa">
         <input className="k-input" value={name} onChange={e => setName(e.target.value)} placeholder="Nombre de la empresa" />
       </Field>
-      <Field label="Valor del negocio ($) *">
+      <Field label="Valor del negocio ($)">
         <input
           className="k-input" value={value} onChange={e => setValue(e.target.value)}
           placeholder="Ej. 15000" type="text" inputMode="numeric"
@@ -153,7 +149,6 @@ function AddProspectModal({ stage, onClose, onSave }) {
         <StageDot color={stage.color} />
         <div>
           Se añadirá a <b style={{ color: 'var(--fg)' }}>{stage.label}</b>.
-          Mínimo requerido: {stage.min} visita{stage.min > 1 ? 's' : ''}.
         </div>
       </div>
     </Sheet>
@@ -367,7 +362,7 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 24 }}>
         {onCheckIn && (
           <Button variant="accent" block icon="map-pin-check" onClick={() => { onClose(); onCheckIn(prospect) }}>
-            Check-in en este prospecto
+            Registrar visita
           </Button>
         )}
         <Button variant="soft" block icon={editMode ? 'x' : 'pencil'} onClick={() => { setEditMode(m => !m) }}>
@@ -591,7 +586,7 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
         {prospect.stage_id !== 'repositorio' && (
           <Chip tall icon="archive" onClick={() => { onMoveStage(prospect.id, 'repositorio'); onClose() }}
             style={{ fontSize: 16, background: 'var(--bg-secondary)', color: 'var(--fg-secondary)' }}>
-            Archivar en Repositorio
+            No le interesó
           </Chip>
         )}
         {/* Reactivate from repositorio */}
@@ -793,108 +788,62 @@ function QuoteResultCard({ q, onOpenProspect, onLinkQuote }) {
   )
 }
 
-function ProspectCard({ p, onAction, onAdvance, onODP, showStage = false }) {
-  const { stages: ctxStages, stageById: ctxStageById } = useStages()
-  const stageIdx  = ctxStages.findIndex(s => s.id === p.stage)
-  const stage     = ctxStageById[p.stage] ?? STAGES[0]
-  // Don't show "advance" button for repositorio or cierre
-  const nextStage = (!stage.isRepository && p.stage !== 'cierre') ? (ctxStages[stageIdx + 1] ?? null) : null
-  const health = HEALTH_PILL[p.health]
-  const hasPills = health || showStage
-  const stepStyle = { minHeight: 44, padding: '0 14px', fontSize: 14, maxWidth: '100%' }
+function ProspectCard({ p, onAbrir, onCheckIn, onCotizar, onVendido, onODP, showStage = false }) {
+  const { stageById } = useStages()
+  const stage = stageById[p.stage] ?? STAGES[0]
+  const paso  = siguientePaso(p)
+  const tel   = telefono10(p.phone)
+
+  // Un solo botón grande por tarjeta: lo que toca hacer ahora
+  const accion = {
+    cotizacion:  { texto: 'Cotizar',        icon: 'file-invoice',  fn: () => onCotizar(p) },
+    negociacion: { texto: 'Ya compró',      icon: 'star',          fn: () => onVendido(p) },
+    cierre:      { texto: 'Mandar a producción', icon: 'clipboard-list', fn: () => onODP(p) },
+  }[p.stage] || { texto: 'Registrar visita', icon: 'map-pin-check', fn: () => onCheckIn(p) }
 
   return (
-    <Card style={{
-      display: 'flex', flexDirection: 'column', gap: 12,
-      opacity: p._optimistic ? 0.55 : 1, transition: 'opacity 0.25s',
-    }}>
+    <Card style={{ display: 'flex', flexDirection: 'column', gap: 12, opacity: p._optimistic ? 0.55 : 1 }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.25, ...ellipsis }}>{p.name}</div>
-          <div className="k-num" style={{ fontSize: 20, marginTop: 6 }}>{fmt(p.value)}</div>
-        </div>
-        {!p._optimistic && (
-          <IconButton icon="dots" label="Abrir ficha del prospecto" variant="soft" onClick={() => onAction(p)} />
-        )}
+        <button type="button" onClick={() => onAbrir(p)} style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+          <span style={{ display: 'block', fontSize: 17, fontWeight: 600, lineHeight: 1.25 }}>{p.name}</span>
+          <span style={{ display: 'block', fontSize: 14, color: 'var(--fg-secondary)', marginTop: 3, ...ellipsis }}>
+            {[p.contact, p.address].filter(Boolean).join(' · ') || 'Sin contacto todavía'}
+          </span>
+        </button>
+        {p.value > 0 && <span className="k-num" style={{ fontSize: 20 }}>{fmt(p.value)}</span>}
       </div>
 
-      {hasPills && (
+      {(paso || showStage) && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {health && <Pill tone={health.tone} icon="alert-triangle">{health.label}</Pill>}
-          {showStage && (
-            <Pill icon={stage.isRepository ? 'archive' : undefined}>
-              {!stage.isRepository && <StageDot color={stage.color} size={8} />}
-              {stage.label}
-            </Pill>
-          )}
+          {paso && <Pill tone={paso.tone} icon={paso.icon}>{paso.texto}</Pill>}
+          {showStage && <Pill><StageDot color={stage.color} size={8} />{stage.label}</Pill>}
         </div>
       )}
 
-      <div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6, fontSize: 13, color: 'var(--fg-secondary)' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <Icon name="map-pin" size={15} />
-            <span><b style={{ fontWeight: 600, color: 'var(--fg)' }}>{p.visits}</b>/{stage.min} visitas</span>
-          </span>
-          <span>{p.days} días en etapa</span>
+      {!p._optimistic && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {tel && (
+            <>
+              <IconButton icon="brand-whatsapp" label="WhatsApp" variant="soft" onClick={() => window.open(`https://wa.me/52${tel}`, '_blank')} />
+              <IconButton icon="phone" label="Llamar" variant="soft" onClick={() => { window.location.href = `tel:${tel}` }} />
+            </>
+          )}
+          <Button icon={accion.icon} onClick={accion.fn} style={{ flex: 1, minWidth: 0, padding: '0 12px' }}>{accion.texto}</Button>
+          <IconButton icon="dots" label="Ver ficha" variant="soft" onClick={() => onAbrir(p)} />
         </div>
-        <ProgressBar value={p.visits} max={Math.max(stage.min, 1)} color={stage.color} height={6} />
-      </div>
-
-      {p.notes ? (
-        <div style={{
-          fontSize: 14, color: 'var(--fg-secondary)', lineHeight: 1.35,
-          overflow: 'hidden', display: '-webkit-box',
-          WebkitLineClamp: 1, WebkitBoxOrient: 'vertical',
-        }}>
-          {p.notes}
-        </div>
-      ) : null}
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <IconButton
-          icon="brand-whatsapp" label="WhatsApp" variant="soft"
-          onClick={() => p.phone && window.open(`https://wa.me/52${p.phone.replace(/\D/g, '')}`, '_blank')}
-        />
-        <IconButton
-          icon="phone" label="Llamar" variant="soft"
-          onClick={() => p.phone && (window.location.href = `tel:${p.phone}`)}
-        />
-        <div style={{ flex: 1, minWidth: 0, fontSize: 13, color: 'var(--fg-tertiary)', ...ellipsis }}>{p.last}</div>
-        {nextStage && !p._optimistic ? (
-          <Button
-            variant="soft"
-            onClick={() => onAdvance(p.id, nextStage.id)}
-            title={`Avanzar a ${nextStage.label}`}
-            style={stepStyle}
-          >
-            <StageDot color={nextStage.color} size={8} />
-            {nextStage.label}
-            <Icon name="arrow-right" size={16} />
-          </Button>
-        ) : !nextStage && !p._optimistic && p.stage !== 'repositorio' ? (
-          <Button
-            variant="soft" icon="clipboard-list"
-            onClick={() => onODP(p)}
-            title="Generar orden de producción"
-            style={stepStyle}
-          >
-            ODP
-          </Button>
-        ) : null}
-      </div>
+      )}
     </Card>
   )
 }
 
 // ─── Kanban ───────────────────────────────────────────────────────────────────
-export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadCount = 0 }) {
+export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifications, unreadCount = 0 }) {
   const { user, profile } = useAuth()
   const { addToast } = useToast()
   const { stages: contextStages, stageById: contextStageById } = useStages()
   const isAdmin = profile?.role === 'admin'
 
-  const [activeStage,      setActiveStage]      = useState('prospeccion')
+  const [activeStage,      setActiveStage]      = useState('hoy')
   const [prospects,        setProspects]        = useState([])
   const [loading,          setLoading]          = useState(true)
   const [loadError,        setLoadError]        = useState(false)
@@ -904,7 +853,6 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
   const [quoteProspect,    setQuoteProspect]    = useState(null)
   const [odpProspect,      setOdpProspect]      = useState(null)
   const [actionTarget,     setActionTarget]     = useState(null)
-  const [sortMode,         setSortMode]         = useState('value')
   const [showSearch,       setShowSearch]       = useState(false)
   const [searchQuery,      setSearchQuery]      = useState('')
   const [quotes,           setQuotes]           = useState([])
@@ -918,7 +866,7 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
     const [{ data: rows, error: pErr }, { data: visits }, { data: quotes }] = await Promise.all([
       supabase
         .from('prospects')
-        .select('id, name, company, phone, email, contact, stage_id, value, health, days_in_stage, stage_entered_at, last_contact_at, notes')
+        .select('id, name, company, phone, email, contact, stage_id, value, health, days_in_stage, stage_entered_at, last_contact_at, notes, address, lat, lng, business_id, next_action, next_at')
         .eq('owner_id', user.id)
         .is('archived_at', null)
         .order('updated_at', { ascending: false }),
@@ -976,7 +924,7 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
     setLoading(false)
   }, [user.id])
 
-  useEffect(() => { loadProspects() }, [loadProspects])
+  useEffect(() => { loadProspects() }, [loadProspects, refreshKey])
   useEffect(() => { if (jumpTo?.stage) setActiveStage(jumpTo.stage) }, [jumpTo])
 
   // ── Realtime ──────────────────────────────────────────────────────
@@ -1020,6 +968,9 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
   }, [user.id])
 
   // ── Derived ───────────────────────────────────────────────────────
+  const esHoy      = activeStage === 'hoy'
+  const deHoy      = prospects.filter(p => siguientePaso(p)?.paraHoy || p.stage === 'cotizacion')
+  const proximos   = prospects.filter(p => siguientePaso(p))
   const stage      = contextStageById[activeStage] ?? contextStages[0] ?? STAGES[0]
   const counts     = Object.fromEntries(contextStages.map(s => [s.id, prospects.filter(p => p.stage === s.id).length]))
   const totalAll   = prospects.length
@@ -1036,8 +987,8 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
         (p.email   ?? '').toLowerCase().includes(q) ||
         (p.notes   ?? '').toLowerCase().includes(q)
       )
-    : prospects.filter(p => p.stage === activeStage)
-  const list       = [...rawList].sort((a, b) => sortMode === 'value' ? (b.value ?? 0) - (a.value ?? 0) : (b.days ?? 0) - (a.days ?? 0))
+    : esHoy ? (deHoy.length ? deHoy : proximos) : prospects.filter(p => p.stage === activeStage)
+  const list       = [...rawList].sort(porFecha)
   const totalValue = rawList.reduce((s, p) => s + (p.value ?? 0), 0)
 
   // Cotizaciones que coinciden con la búsqueda (incluye las huérfanas sin prospecto)
@@ -1061,7 +1012,7 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
 
     const temp   = normalize({
       id: tempId, name, company: name, phone: phone || null, email: null,
-      stage_id: activeStage, value: parsed, health: 'green',
+      stage_id: stage.id, value: parsed, health: 'green',
       days_in_stage: 0, last_contact_at: null, notes: finalNotes || '',
     })
     temp._optimistic = true
@@ -1076,12 +1027,12 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
         phone:   phone   || null,
         contact: contact || null,
         owner_id: user.id,
-        stage_id: activeStage,
+        stage_id: stage.id,
         value: parsed,
         notes: finalNotes,
         health: 'green',
       })
-      .select('id, name, company, phone, email, contact, stage_id, value, health, days_in_stage, stage_entered_at, last_contact_at, notes')
+      .select('id, name, company, phone, email, contact, stage_id, value, health, days_in_stage, stage_entered_at, last_contact_at, notes, address, lat, lng, business_id, next_action, next_at')
       .single()
 
     if (error) {
@@ -1115,7 +1066,7 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
         notes:    contact ? 'Contacto: ' + contact : null,
         health:   'green',
       })
-      .select('id, name, company, phone, email, contact, stage_id, value, health, days_in_stage, stage_entered_at, last_contact_at, notes')
+      .select('id, name, company, phone, email, contact, stage_id, value, health, days_in_stage, stage_entered_at, last_contact_at, notes, address, lat, lng, business_id, next_action, next_at')
       .single()
 
     if (error) {
@@ -1268,8 +1219,18 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
   }
 
   // ── New proposal from ActionSheet ────────────────────────────────
-  function handleNewProposal(prospect) {
-    setQuoteProspect(prospect)
+  async function handleVendido(prospect) {
+    const enviada = quotes.find(q => q.prospectId === prospect.id && q.status === 'sent')
+    if (!enviada) { handleNewProposal(prospect, true); return }
+    if (!window.confirm(`¿Cerrar la venta de ${fmt(enviada.total)} con ${prospect.name}?`)) return
+    const { error } = await supabase.from('quotes').update({ status: 'approved' }).eq('id', enviada.id)
+    if (error) { addToast({ message: 'No se pudo cerrar la venta. Intenta de nuevo.', kind: 'error' }); return }
+    addToast({ message: `¡Venta cerrada con ${prospect.name}!`, kind: 'success' })
+    loadProspects()
+  }
+
+  function handleNewProposal(prospect, venta = false) {
+    setQuoteProspect({ ...prospect, venta })
     setShowProposalQuote(true)
   }
 
@@ -1286,7 +1247,7 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="k-screenhead__title">Mi embudo</div>
           <div style={{ fontSize: 13, color: 'var(--fg-secondary)', marginTop: 2 }}>
-            {loading ? '…' : `${totalAll} prospectos · ${fmt(totalPot)} potencial`}
+            {loading ? '…' : `${totalAll} negocios · ${fmt(totalPot)} por cerrar`}
           </div>
         </div>
         <IconButton
@@ -1309,12 +1270,6 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
             }} />
           )}
         </div>
-        <IconButton
-          icon={sortMode === 'risk' ? 'alert-triangle' : 'arrows-sort'}
-          label={sortMode === 'risk' ? 'Ordenado por días en etapa' : 'Ordenado por valor'}
-          variant={sortMode === 'risk' ? 'ink' : undefined}
-          onClick={() => setSortMode(m => m === 'value' ? 'risk' : 'value')}
-        />
       </div>
 
       {/* Search bar */}
@@ -1332,7 +1287,7 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
 
       {/* Stage pills */}
       <div style={{ display: 'flex', gap: 8, padding: '0 14px 14px', overflowX: 'auto', scrollSnapType: 'x mandatory' }}>
-        {contextStages.map(s => {
+        {[{ id: 'hoy', label: 'Para hoy', color: 'var(--accent)' }, ...contextStages].map(s => {
           const on = s.id === activeStage && !searching
           return (
             <button key={s.id} type="button" aria-pressed={on} onClick={() => { setActiveStage(s.id); setSearchQuery('') }} style={{
@@ -1349,7 +1304,7 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
               }
               {s.label}
               <span style={{ fontSize: 13, fontWeight: 600, opacity: 0.65 }}>
-                {loading ? '·' : (counts[s.id] ?? 0)}
+                {loading ? '·' : s.id === 'hoy' ? deHoy.length : (counts[s.id] ?? 0)}
               </span>
             </button>
           )
@@ -1362,7 +1317,7 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
           <div className="k-h2" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {searching
               ? 'Resultados'
-              : <>
+              : esHoy ? (deHoy.length ? 'Para hoy' : 'Lo próximo') : <>
                   {stage.isRepository ? <Icon name="archive" size={18} /> : <StageDot color={stage.color} />}
                   {stage.label}
                 </>
@@ -1374,13 +1329,11 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
                   `${list.length} prospecto${list.length !== 1 ? 's' : ''}`,
                   quoteHits.length > 0 ? `${quoteHits.length} cotización${quoteHits.length !== 1 ? 'es' : ''}` : null,
                 ].filter(Boolean).join(' · ')
-              : stage.isRepository
-                ? 'Prospectos archivados — reactivables'
-                : `Mínimo ${stage.min} visita${stage.min > 1 ? 's' : ''} · ${fmt(totalValue)} potencial`
+              : `${list.length} negocio${list.length !== 1 ? 's' : ''}${totalValue > 0 ? ` · ${fmt(totalValue)}` : ''}`
             }
           </div>
         </div>
-        {!stage.isRepository && !searching && (
+        {!stage.isRepository && !searching && !esHoy && (
           <Button icon={addIcon} onClick={openAdd} style={{ flexShrink: 0 }}>{addLabel}</Button>
         )}
       </div>
@@ -1401,11 +1354,11 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
         ) : (list.length === 0 && quoteHits.length === 0) ? (
           <Card>
             <Empty icon={searching ? 'search' : 'layout-kanban'}>
-              {searching ? `Sin resultados para "${searchQuery}"` : 'Sin prospectos en esta etapa'}
+              {searching ? `Sin resultados para "${searchQuery}"` : esHoy ? 'Nada pendiente para hoy. Lo que registres en la calle aparece aquí en su fecha.' : 'Nada aquí todavía'}
               <div style={{ marginTop: 14 }}>
                 {searching ? (
                   <Button variant="soft" onClick={() => setSearchQuery('')}>Limpiar búsqueda</Button>
-                ) : (
+                ) : esHoy ? null : (
                   <Button icon={addIcon} onClick={openAdd}>
                     {activeStage === 'cotizacion' ? 'Nueva cotización' : 'Añadir el primero'}
                   </Button>
@@ -1422,8 +1375,8 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
             {list.map(p => (
               <ProspectCard
                 key={p.id} p={p}
-                onAction={setActionTarget} onAdvance={handleMoveStage} onODP={setOdpProspect}
-                showStage={searching}
+                onAbrir={setActionTarget} onCheckIn={onCheckIn} onCotizar={handleNewProposal} onVendido={handleVendido} onODP={setOdpProspect}
+                showStage={searching || esHoy}
               />
             ))}
 
@@ -1504,15 +1457,9 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
             initialProspectId={quoteProspect.id}
             initialProspectName={quoteProspect.name}
             initialContactName={quoteProspect.contact || ''}
-            onClose={() => { setShowProposalQuote(false); setQuoteProspect(null) }}
-            onGenerated={async (_name, total) => {
-              if (quoteProspect?.id && total > 0) {
-                await supabase.from('prospects').update({ value: total }).eq('id', quoteProspect.id)
-              }
-              setShowProposalQuote(false)
-              setQuoteProspect(null)
-              loadProspects()
-            }}
+            initialPhone={quoteProspect.phone || ''}
+            venta={quoteProspect.venta}
+            onClose={() => { setShowProposalQuote(false); setQuoteProspect(null); loadProspects() }}
           />
         </Suspense>
       )}

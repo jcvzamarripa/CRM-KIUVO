@@ -57,7 +57,8 @@ export function useSellers() {
         .eq('status', 'approved'),
       supabase
         .from('prospects')
-        .select('owner_id'),
+        .select('owner_id')
+        .is('archived_at', null),
       supabase
         .from('visits')
         .select('seller_id, created_at')

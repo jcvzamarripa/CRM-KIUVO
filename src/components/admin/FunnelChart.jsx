@@ -16,6 +16,7 @@ function useAdminFunnel() {
       const { data: rows, error } = await supabase
         .from('prospects')
         .select('stage_id, value')
+        .is('archived_at', null)
 
       if (error || !rows) { setLoading(false); return }
 

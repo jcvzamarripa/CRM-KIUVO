@@ -3,12 +3,21 @@ import Icon from './Icon'
 import useOnlineStatus from '../../hooks/useOnlineStatus'
 import { getQueue, getQueueCount, dequeue } from '../../lib/offlineQueue'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
-import { replayCheckIn, replayParada } from '../../lib/checkin'
+import { replayCheckIn, replayVisita } from '../../lib/checkin'
 
 // ── Sync de cotizaciones offline ──────────────────────────────────────────────
 async function syncQuote(item) {
   const { tempId, _sync, ...quoteHeader } = item.payload
-  const { prospectName, contactName, sellerName, paymentTerms, deliveryTime, items } = _sync || {}
+  const { prospectName, contactName, sellerName, paymentTerms, deliveryTime, items, visitId } = _sync || {}
+
+  // Cotizó sin señal justo después de registrar la visita: el prospecto lo
+  // creó la base al sincronizarla, así que se busca por ahí.
+  if (!quoteHeader.prospect_id && visitId) {
+    const { data: visita } = await supabase
+      .from('visits').select('prospect_id').eq('id', visitId).maybeSingle()
+    if (!visita) throw new Error('La visita aún no se sincroniza')
+    quoteHeader.prospect_id = visita.prospect_id
+  }
 
   // 1. Número secuencial real
   const { data: lastNum } = await supabase
@@ -100,7 +109,7 @@ async function enviarCola() {
           await replayCheckIn(item)
           dequeue(item.id); synced++
         } else if (item.type === 'PARADA') {
-          await replayParada(item)
+          await replayVisita(item)
           dequeue(item.id); synced++
         } else {
           // La visita se fecha con la hora en que ocurrió, no con la de sincronización
@@ -196,7 +205,7 @@ export default function OfflineBanner() {
 
   // ── Styles per state ──────────────────────────────────────────────────────
   const cfg = {
-    offline: { bg: 'var(--coral)',   fg: 'var(--ink)',       icon: 'wifi-off', text: 'Sin conexión · los cambios se guardan en el teléfono' },
+    offline: { bg: 'var(--coral)',   fg: 'var(--ink)',       icon: 'wifi-off', text: pending > 0 ? `Sin señal · ${pending} guardado${pending !== 1 ? 's' : ''}` : 'Sin señal' },
     syncing: { bg: 'var(--ink)',     fg: 'var(--on-ink)',    icon: 'loader',   text: `Reconectado · sincronizando ${pending} cambio${pending !== 1 ? 's' : ''}…` },
     synced:  { bg: 'var(--accent)',  fg: 'var(--accent-fg)', icon: 'check',    text: syncedCount > 0
         ? `Conexión restaurada · ${syncedCount} cambio${syncedCount !== 1 ? 's' : ''} sincronizado${syncedCount !== 1 ? 's' : ''}`
@@ -206,13 +215,16 @@ export default function OfflineBanner() {
   // Estilos inline: el banner se monta fuera del contenedor .kiuvo
   return (
     <div role="status" style={{
-      position: 'fixed', top: 0, left: 0, right: 0, zIndex: 99999,
+      // Etiqueta que no estorba: a lo ancho tapaba el botón de cerrar de las
+      // hojas, justo cuando el vendedor está sin señal.
+      position: 'fixed', top: 'calc(4px + env(safe-area-inset-top, 0px))', left: '50%',
+      transform: 'translateX(-50%)', zIndex: 99999, pointerEvents: 'none',
       background: cfg.bg,
       color: cfg.fg,
-      padding: 'calc(10px + env(safe-area-inset-top, 0px)) 16px 10px',
-      display: 'flex', alignItems: 'center', gap: 10,
+      padding: '4px 12px', borderRadius: 'var(--r-full)', whiteSpace: 'nowrap',
+      display: 'flex', alignItems: 'center', gap: 6,
       fontFamily: 'var(--font-sans)',
-      fontSize: 14, fontWeight: 600, lineHeight: 1.3,
+      fontSize: 13, fontWeight: 600, lineHeight: 1.3,
       boxShadow: 'var(--shadow-float)',
       transition: 'background 0.3s',
       userSelect: 'none',
@@ -221,20 +233,10 @@ export default function OfflineBanner() {
         display: 'inline-flex',
         animation: state === 'syncing' ? 'kiuvo-banner-spin 1s linear infinite' : 'none',
       }}>
-        <Icon name={cfg.icon} size={20} />
+        <Icon name={cfg.icon} size={15} />
       </span>
 
       <span style={{ flex: 1 }}>{cfg.text}</span>
-
-      {state === 'offline' && pending > 0 && (
-        <span style={{
-          background: 'var(--ink)', color: 'var(--on-ink)',
-          padding: '4px 12px', borderRadius: 'var(--r-full)',
-          fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap',
-        }}>
-          {pending} pendiente{pending !== 1 ? 's' : ''}
-        </span>
-      )}
 
       <style>{`
         @keyframes kiuvo-banner-spin { to { transform: rotate(360deg); } }

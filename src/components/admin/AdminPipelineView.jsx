@@ -4,6 +4,7 @@ import { Button, IconButton, Card, Pill, Segmented, Avatar, ProgressBar } from '
 import { useStages } from '../../contexts/StagesContext'
 import { SYSTEM_STAGE_IDS } from '../../constants/stages'
 import { useAdminProspects } from '../../hooks/useAdminProspects'
+import { siguientePaso, porFecha } from '../../lib/siguiente'
 import { supabase } from '../../lib/supabase'
 import { useSellers } from '../../hooks/useSellers'
 
@@ -86,7 +87,7 @@ function KanbanCard({ p, isSelected, onClick, onMove, sellerByInit }) {
   const [showMove,   setShowMove]   = useState(false)
   const seller  = sellerByInit?.(p.owner)
   const stage   = stageById[p.stage]
-  const visitPct = Math.min(1, p.visits / Math.max(stage?.min || 1, 1))
+  const paso    = siguientePaso(p)
 
   return (
     <div
@@ -119,13 +120,10 @@ function KanbanCard({ p, isSelected, onClick, onMove, sellerByInit }) {
         </div>
       )}
 
-      {/* Visit progress */}
-      <div style={{ marginBottom: 10 }}>
-        <ProgressBar value={visitPct} max={1} height={5} color={visitPct >= 1 ? 'var(--success)' : stage?.color} />
-        <div className="k-dim" style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5, fontSize: 12 }}>
-          <span>{p.visits}/{stage?.min} visitas</span>
-          <span>{p.days}d en etapa</span>
-        </div>
+      {/* Próximo paso */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+        {paso ? <Pill tone={paso.tone} icon={paso.icon}>{paso.texto}</Pill> : <span />}
+        <span className="k-dim" style={{ fontSize: 12 }}>{p.visits} visita{p.visits !== 1 ? 's' : ''}</span>
       </div>
 
       {/* Row 3: seller + last contact + move btn */}
@@ -179,9 +177,6 @@ function KanbanColumn({ stage, cards, selectedId, onSelect, onMove, sellerByInit
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <span className="k-num" style={{ fontSize: 16 }}>{fmt(totalValue)}</span>
           {atRisk > 0 && <Pill tone="warning" icon="alert-triangle">{atRisk} en riesgo</Pill>}
-        </div>
-        <div className="k-dim" style={{ fontSize: 12, marginTop: 6 }}>
-          Mín. {stage.min} visita{stage.min > 1 ? 's' : ''}
         </div>
       </div>
 
@@ -495,10 +490,10 @@ function StageConfigPanel({ stages: initialStages, saving, onSave, onClose }) {
 // ─── Main view ────────────────────────────────────────────────────────────────
 export default function AdminPipelineView() {
   const { stages, stageById, saveAllStages, deleteStage, saving } = useStages()
-  const { prospects, reload } = useAdminProspects()
+  const [alcance, setAlcance] = useState('nuevos')
+  const { prospects, reload } = useAdminProspects({ alcance })
   const { sellers: sellerList } = useSellers()
   const [sellerFilter,   setSellerFilter]   = useState('all')
-  const [healthFilter,   setHealthFilter]   = useState('all')
   const [selected,       setSelected]       = useState(null)
   const [showStageConf,  setShowStageConf]  = useState(false)
 
@@ -508,8 +503,7 @@ export default function AdminPipelineView() {
 
   const filtered = prospects.filter(p => {
     const okSeller = sellerFilter === 'all' || p.owner === sellerFilter
-    const okHealth = healthFilter === 'all' || p.health === healthFilter
-    return okSeller && okHealth
+    return okSeller
   })
 
   async function handleMove(prospectId, newStageId) {
@@ -538,22 +532,16 @@ export default function AdminPipelineView() {
 
       {/* ── Toolbar ── */}
       <div className="pv-toolbar">
+        <Segmented surface value={alcance} onChange={setAlcance}
+          options={[{ id: 'nuevos', label: 'Esfuerzo actual' }, { id: 'anteriores', label: 'Anteriores' }]} />
         {/* Summary chips */}
-        <Pill icon="users" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>{filtered.length} prospectos</Pill>
+        <Pill icon="users" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>{filtered.length} negocios</Pill>
         <Pill icon="target" style={{ background: 'var(--surface)', color: 'var(--fg)' }}>
-          {fmt(filtered.filter(p => p.stage !== 'cierre' && p.stage !== 'repositorio').reduce((s, p) => s + p.value, 0))} potencial
+          {fmt(filtered.filter(p => p.stage !== 'cierre' && p.stage !== 'repositorio').reduce((s, p) => s + p.value, 0))} por cerrar
         </Pill>
         {atRisk > 0 && <Pill tone="warning" icon="alert-triangle">{atRisk} en riesgo</Pill>}
 
         <div style={{ flex: 1 }} />
-
-        {/* Health filter */}
-        <Segmented
-          surface
-          value={healthFilter}
-          onChange={setHealthFilter}
-          options={[['all', 'Todos'], ['green', 'Al día'], ['amber', 'Riesgo'], ['red', 'Urgente']].map(([id, label]) => ({ id, label }))}
-        />
 
         {/* Seller filter */}
         <select
@@ -589,7 +577,7 @@ export default function AdminPipelineView() {
         <div className="pv-board">
           {stages.map(stage => {
             const cards = filtered.filter(p => p.stage === stage.id)
-              .sort((a, b) => b.value - a.value)
+              .sort((a, b) => porFecha(a, b) || b.value - a.value)
             return (
               <KanbanColumn
                 key={stage.id}
