@@ -56,6 +56,7 @@ function NewQuotePanel({ onClose, onSave, nextId, sellers = [], prospects = [], 
   const [daysValid,   setDaysValid]   = useState('15')
   const [daysError,   setDaysError]   = useState(null)
   const [notes,       setNotes]       = useState('')
+  const [conIva,      setConIva]      = useState(false)   // solo con tarjeta o terminal
   const [search,      setSearch]      = useState('')
   const [searchOpen,  setSearchOpen]  = useState(false)
   const searchRef = useRef(null)
@@ -99,8 +100,8 @@ function NewQuotePanel({ onClose, onSave, nextId, sellers = [], prospects = [], 
   }
 
   const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0)
-  const iva      = Math.round(subtotal * 0.16)
-  const total    = subtotal + iva
+  const iva      = conIva ? Math.round(subtotal * 16) / 100 : 0
+  const total    = Math.round((subtotal + iva) * 100) / 100
 
   const canSave  = prospect.trim() !== '' && items.length > 0
 
@@ -252,7 +253,12 @@ function NewQuotePanel({ onClose, onSave, nextId, sellers = [], prospects = [], 
 
               {/* Totals */}
               <div style={{ padding: '12px', borderTop: '1px solid var(--border)' }}>
-                {[
+                <Segmented
+                  style={{ display: 'flex', marginBottom: 12 }}
+                  options={[{ id: 'no', label: 'Efectivo, sin IVA' }, { id: 'si', label: 'Tarjeta, +16% IVA' }]}
+                  value={conIva ? 'si' : 'no'} onChange={v => setConIva(v === 'si')}
+                />
+                {conIva && [
                   { label: 'Subtotal', val: subtotal },
                   { label: 'IVA 16%',  val: iva      },
                 ].map(r => (
