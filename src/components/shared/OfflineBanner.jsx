@@ -1,10 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react'
 import Icon from './Icon'
 import useOnlineStatus from '../../hooks/useOnlineStatus'
-import { getQueue, getQueueCount, dequeue } from '../../lib/offlineQueue'
+import { getQueue, getQueueCount, dequeue, anotarFalla } from '../../lib/offlineQueue'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
-import { replayCheckIn, replayVisita } from '../../lib/checkin'
+import { replayCheckIn, replayVisita, replayProspecto, conLimite, esFallaDeRed } from '../../lib/checkin'
+import { guardarCotizacion } from '../../lib/guardarCotizacion'
 import { resolverCliente } from '../../lib/clientes'
+
+// El PDF parte del precio de lista y descuenta: se rehace desde el precio que de verdad se cobró
+function precioParaPDF(i) {
+  if (i.isSpecialPrice) return { price: i.unitPrice, discountPct: 0 }
+  const pct = i.discountPct > 0 ? i.discountPct : 0
+  return { price: pct < 100 ? i.unitPrice / (1 - pct / 100) : i.price, discountPct: pct }
+}
 
 // ── Sync de cotizaciones offline ──────────────────────────────────────────────
 async function syncQuote(item) {
@@ -13,47 +21,16 @@ async function syncQuote(item) {
 
   quoteHeader.prospect_id = await resolverCliente({
     prospectId: quoteHeader.prospect_id, visitId, nombre: prospectName, contacto: contactName,
-    telefono: phone, negocio, sellerId: quoteHeader.seller_id,
+    telefono: phone, negocio, sellerId: quoteHeader.seller_id, nuevoId: tempId,
   })
   if (quoteHeader.prospect_id) quoteHeader.notes = null
 
-  // 1. Número secuencial real
-  const { data: lastNum } = await supabase
-    .from('quotes')
-    .select('quote_number')
-    .eq('seller_id', quoteHeader.seller_id)
-    .not('quote_number', 'is', null)
-    .order('quote_number', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-  const quoteNumber = (lastNum?.quote_number ?? 0) + 1
+  // Cuenta el día en que se hizo, no el día en que hubo señal
+  quoteHeader.created_at ||= item.timestamp
+  if (quoteHeader.status === 'approved') quoteHeader.approved_at ||= item.timestamp
+  const numero = await guardarCotizacion({ ...quoteHeader, id: tempId }, items || [])
 
-  // 2. Insertar cotización
-  // El id lo puso el teléfono: si ya había llegado, no se duplica
-  const { error: qErr } = await supabase
-    .from('quotes')
-    .insert({ ...quoteHeader, id: tempId, quote_number: quoteNumber })
-  if (qErr && qErr.code !== '23505') throw new Error(qErr.message || 'sin señal')
-  const quote = { id: tempId }
-  const { count: yaTiene } = await supabase
-    .from('quote_items').select('id', { count: 'exact', head: true }).eq('quote_id', tempId)
-
-  // 3. Insertar partidas
-  if (items?.length && !yaTiene) {
-    await supabase.from('quote_items').insert(
-      items.map(i => ({
-        quote_id:     quote.id,
-        product_name: i.name,
-        sku:          i.sku  ?? null,
-        unit:         i.unit ?? null,
-        quantity:     i.qty,
-        unit_price:   i.unitPrice,
-        discount_pct: i.discountPct ?? 0,
-      }))
-    )
-  }
-
-  // 4. Regenerar PDF y subir al storage (carga react-pdf solo cuando se necesita)
+  // Regenerar PDF y subir al storage (carga react-pdf solo cuando se necesita)
   try {
     const [{ pdf }, { QuotePDFDoc }] = await Promise.all([
       import('@react-pdf/renderer'),
@@ -61,11 +38,12 @@ async function syncQuote(item) {
     ])
     const blob = await pdf(
       <QuotePDFDoc
-        quoteId={quote.id}
+        quoteId={tempId}
+        quoteNumber={numero}
         prospectName={prospectName || ''}
         contactName={contactName  || ''}
         sellerName={sellerName    || ''}
-        items={items?.map(i => ({ ...i, discountPct: i.discountPct ?? 0 })) || []}
+        items={(items || []).map((i, n) => ({ ...i, id: n, ...precioParaPDF(i) }))}
         date={new Date(item.timestamp)}
         paymentTerms={paymentTerms || ''}
         conIva={conIva ?? true}
@@ -74,12 +52,12 @@ async function syncQuote(item) {
       />
     ).toBlob()
 
-    const pdfPath = `${quoteHeader.seller_id}/${quote.id}.pdf`
+    const pdfPath = `${quoteHeader.seller_id}/${tempId}.pdf`
     const { error: upErr } = await supabase.storage
       .from('cotizaciones')
       .upload(pdfPath, blob, { contentType: 'application/pdf', upsert: true })
     if (!upErr) {
-      await supabase.from('quotes').update({ pdf_path: pdfPath }).eq('id', quote.id)
+      await supabase.from('quotes').update({ pdf_path: pdfPath }).eq('id', tempId)
     }
   } catch (pdfErr) {
     console.warn('[sync] PDF offline upload failed:', pdfErr)
@@ -100,34 +78,33 @@ async function replayQueue() {
   } finally { enviando = false }
 }
 
+async function enviar(item) {
+  if (item.type === 'INSERT_QUOTE') return syncQuote(item)
+  if (item.type === 'CHECKIN')      return replayCheckIn(item)
+  if (item.type === 'PARADA')       return replayVisita(item)
+  if (item.type === 'PROSPECTO')    return replayProspecto(item)
+  const { error } = await supabase.from(item.table).insert(item.payload)
+  if (error && error.code !== '23505') throw error
+}
+
+/** Lo que el servidor rechazó: no es falta de señal y alguien tiene que verlo. */
+const rechazados = () => getQueue().filter(i => i.error)
+
 async function enviarCola() {
   const queue = getQueue()
   if (!queue.length) return 0
   let synced = 0
   for (const item of queue) {
     try {
-      if (isSupabaseConfigured) {
-        if (item.type === 'INSERT_QUOTE') {
-          await syncQuote(item)
-          dequeue(item.id); synced++
-        } else if (item.type === 'CHECKIN') {
-          await replayCheckIn(item)
-          dequeue(item.id); synced++
-        } else if (item.type === 'PARADA') {
-          await replayVisita(item)
-          dequeue(item.id); synced++
-        } else {
-          // La visita se fecha con la hora en que ocurrió, no con la de sincronización
-          const payload = item.type === 'INSERT_VISIT' && !item.payload.created_at
-            ? { ...item.payload, created_at: item.timestamp }
-            : item.payload
-          const { error } = await supabase.from(item.table).insert(payload)
-          if (!error) { dequeue(item.id); synced++ }
-        }
-      } else {
-        dequeue(item.id); synced++
-      }
-    } catch { /* dejar en cola, reintentar la próxima vez */ }
+      // Ids puestos por el teléfono: si se pasa del límite, repetir es seguro
+      if (isSupabaseConfigured) await conLimite(enviar(item), 45000)
+      dequeue(item.id); synced++
+    } catch (e) {
+      anotarFalla(item.id, {
+        intentos: (item.intentos || 0) + 1,
+        error: esFallaDeRed(e) ? null : e.message,
+      })
+    }
   }
   return synced
 }
@@ -141,6 +118,13 @@ export default function OfflineBanner() {
   const [state,      setState]      = useState('hidden')
   const [pending,    setPending]    = useState(0)
   const [syncedCount,setSyncedCount]= useState(0)
+  const [atorado,    setAtorado]    = useState(rechazados)
+  const oculta = useRef(null)
+
+  function ocultarEn(ms) {
+    clearTimeout(oculta.current)
+    oculta.current = setTimeout(() => { setState('hidden'); setAtorado(rechazados()) }, ms)
+  }
 
   // Poll queue count while offline
   useEffect(() => {
@@ -162,7 +146,7 @@ export default function OfflineBanner() {
         if (cancelled) return
         setSyncedCount(synced)
         setState(synced > 0 ? 'synced' : 'hidden')
-        setTimeout(() => setState('hidden'), 3500)
+        ocultarEn(3500)
       })
     })
     return () => { cancelled = true }
@@ -171,7 +155,7 @@ export default function OfflineBanner() {
   // Señal intermitente: el teléfono dice "en línea" pero el envío falló
   useEffect(() => {
     const t = setInterval(() => {
-      if (navigator.onLine && getQueueCount() > 0) replayQueue()
+      if (navigator.onLine && getQueueCount() > 0) replayQueue().then(() => setAtorado(rechazados()))
     }, 45000)
     return () => clearInterval(t)
   }, [])
@@ -183,6 +167,7 @@ export default function OfflineBanner() {
 
     if (!isOnline) {
       // Just went offline
+      clearTimeout(oculta.current)
       setState('offline')
       setPending(getQueueCount())
       return
@@ -195,18 +180,18 @@ export default function OfflineBanner() {
         setState('syncing')
         replayQueue().then(synced => {
           setSyncedCount(synced)
-          setState('synced')
-          setTimeout(() => setState('hidden'), 3500)
+          setState(synced > 0 ? 'synced' : 'hidden')
+          ocultarEn(3500)
         })
       } else {
         setState('synced')
         setSyncedCount(0)
-        setTimeout(() => setState('hidden'), 2500)
+        ocultarEn(2500)
       }
     }
   }, [isOnline])
 
-  if (state === 'hidden') return null
+  if (state === 'hidden' && !atorado.length) return null
 
   // ── Styles per state ──────────────────────────────────────────────────────
   const cfg = {
@@ -215,6 +200,7 @@ export default function OfflineBanner() {
     synced:  { bg: 'var(--accent)',  fg: 'var(--accent-fg)', icon: 'check',    text: syncedCount > 0
         ? `Conexión restaurada · ${syncedCount} cambio${syncedCount !== 1 ? 's' : ''} sincronizado${syncedCount !== 1 ? 's' : ''}`
         : 'Conexión restaurada' },
+    hidden:  { bg: 'var(--coral)',   fg: 'var(--ink)',       icon: 'alert-triangle', text: `${atorado.length} sin enviar · ${atorado[0]?.error}` },
   }[state]
 
   // Estilos inline: el banner se monta fuera del contenedor .kiuvo
@@ -227,6 +213,7 @@ export default function OfflineBanner() {
       background: cfg.bg,
       color: cfg.fg,
       padding: '4px 12px', borderRadius: 'var(--r-full)', whiteSpace: 'nowrap',
+      maxWidth: 'calc(100vw - 24px)',
       display: 'flex', alignItems: 'center', gap: 6,
       fontFamily: 'var(--font-sans)',
       fontSize: 13, fontWeight: 600, lineHeight: 1.3,
@@ -241,7 +228,7 @@ export default function OfflineBanner() {
         <Icon name={cfg.icon} size={15} />
       </span>
 
-      <span style={{ flex: 1 }}>{cfg.text}</span>
+      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{cfg.text}</span>
 
       <style>{`
         @keyframes kiuvo-banner-spin { to { transform: rotate(360deg); } }

@@ -1,5 +1,5 @@
 // ── Offline queue — localStorage-backed operation log ─────────────────────────
-// Each item: { id, timestamp, type, table, payload }
+// Each item: { id, timestamp, type, table, payload, intentos?, error? }
 // Consumers enqueue when Supabase is unreachable; OfflineBanner replays on reconnect.
 
 const KEY = 'kiuvo_offline_queue'
@@ -9,22 +9,26 @@ export function getQueue() {
 }
 
 export function enqueue({ type, table, payload }) {
-  try {
-    const queue = getQueue()
-    const item = {
-      id:        `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      timestamp: new Date().toISOString(),
-      type,
-      table,
-      payload,
-    }
-    queue.push(item)
-    localStorage.setItem(KEY, JSON.stringify(queue))
-    return item
-  } catch (e) {
-    console.warn('[offlineQueue] enqueue failed (storage unavailable):', e?.message)
-    return null
+  const item = {
+    id:        `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: new Date().toISOString(),
+    type,
+    table,
+    payload,
   }
+  try {
+    localStorage.setItem(KEY, JSON.stringify([...getQueue(), item]))
+  } catch {
+    throw new Error('No se guardó: el teléfono no tiene espacio. No cierres esta pantalla, libera espacio e intenta de nuevo.')
+  }
+  return item
+}
+
+/** Anota por qué no salió, para poder decirlo en pantalla. */
+export function anotarFalla(id, cambios) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(getQueue().map(i => (i.id === id ? { ...i, ...cambios } : i))))
+  } catch { /* sin espacio: se reintenta igual */ }
 }
 
 export function dequeue(id) {

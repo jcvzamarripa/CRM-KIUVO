@@ -63,6 +63,10 @@ html, body, #root {
 .kiuvo *::-webkit-scrollbar { display: none; }
 .kiuvo * { scrollbar-width: none; }
 
+/* Pegado a la pantalla real: 100vh deja un hueco abajo en iPhone y esconde la
+   barra en el navegador */
+.marco { position: fixed; inset: 0; }
+
 /* Login page */
 .login-page {
   min-height: 100vh;

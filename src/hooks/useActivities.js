@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
+import { localDateStr } from '../lib/dates'
 
 function fmtTime(ts) {
   if (!ts) return ''
@@ -111,7 +112,7 @@ export function useActivities({ limit = 50 } = {}) {
         prospect:    (v.prospect?.name || v.business?.name)    || '',
         time:        fmtTime(v.created_at),
         timeStr:     new Date(v.created_at).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false }),
-        date:        v.created_at ? v.created_at.slice(0, 10) : '',
+        date:        v.created_at ? localDateStr(new Date(v.created_at)) : '',
         created_at:  v.created_at,
         sellerInit:  v.seller?.initials     || '?',
         sellerName:  v.seller?.full_name    || 'Vendedor',
@@ -125,7 +126,7 @@ export function useActivities({ limit = 50 } = {}) {
     for (const q of quotesRes.data || []) {
       const kind = q.status === 'approved' ? 'win' : 'quote'
       const amount = q.total > 0
-        ? `$${q.total >= 1000 ? (q.total / 1000).toFixed(0) + 'k' : q.total}`
+        ? `$${Number(q.total).toLocaleString('es-MX', { maximumFractionDigits: 2 })}`
         : ''
       items.push({
         id:          q.id + '-quote',
@@ -136,7 +137,7 @@ export function useActivities({ limit = 50 } = {}) {
         prospect:    q.prospect?.name    || '',
         time:        fmtTime(q.created_at),
         timeStr:     new Date(q.created_at).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false }),
-        date:        q.created_at ? q.created_at.slice(0, 10) : '',
+        date:        q.created_at ? localDateStr(new Date(q.created_at)) : '',
         created_at:  q.created_at,
         sellerInit:  q.seller?.initials     || '?',
         sellerName:  q.seller?.full_name    || 'Vendedor',
@@ -157,7 +158,7 @@ export function useActivities({ limit = 50 } = {}) {
         prospect:    a.prospect?.name   || '',
         time:        fmtTime(a.created_at),
         timeStr:     new Date(a.created_at).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false }),
-        date:        a.created_at ? a.created_at.slice(0, 10) : '',
+        date:        a.created_at ? localDateStr(new Date(a.created_at)) : '',
         created_at:  a.created_at,
         sellerInit:  a.seller?.initials     || '?',
         sellerName:  a.seller?.full_name    || 'Vendedor',

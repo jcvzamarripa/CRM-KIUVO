@@ -4,7 +4,7 @@ import { useGoogleCalendar } from '../hooks/useGoogleCalendar'
 import ErrorBoundary from '../components/shared/ErrorBoundary'
 import BottomNav from '../components/mobile/BottomNav'
 import Dashboard from '../components/mobile/Dashboard'
-import Kanban from '../components/mobile/Kanban'
+import Kanban, { embudoGuardado } from '../components/mobile/Kanban'
 import CheckInModal from '../components/mobile/CheckInModal'
 import CheckInRapido from '../components/mobile/CheckInRapido'
 import RegistroVisita from '../components/mobile/RegistroVisita'
@@ -18,9 +18,11 @@ import MapScreen from '../components/mobile/MapScreen'
 import Icon from '../components/shared/Icon'
 import { Card, Empty } from '../components/ui'
 import { useAuth } from '../contexts/AuthContext'
+import { useToast } from '../contexts/ToastContext'
 import { supabase } from '../lib/supabase'
 import { precargarCatalogo } from '../hooks/useProducts'
 import { lugarDeProspecto } from '../lib/siguiente'
+import { getQueueCount } from '../lib/offlineQueue'
 
 // Carga lazy: react-pdf (~1.4 MB) solo cuando el usuario abre el módulo de cotizaciones
 const QuoteModal         = lazy(() => import('../components/mobile/QuoteModal'))
@@ -67,7 +69,8 @@ export default function MobileApp({ dark, onToggleDark }) {
   const [kanbanJump, setKanbanJump] = useState(null)
   const [showReactivador, setShowReactivador] = useState(false)
   const [masSubScreen,   setMasSubScreen]   = useState(null)  // null | 'perfil' | 'cotizaciones'
-  const { profile, signOut } = useAuth()
+  const { user, profile, signOut } = useAuth()
+  const { addToast } = useToast()
   const notifications = useNotifications()
   const google = useGoogleCalendar()
 
@@ -81,6 +84,17 @@ export default function MobileApp({ dark, onToggleDark }) {
     return () => window.removeEventListener('kiuvo:sincronizado', alSincronizar)
   }, [])
 
+  // Al volver a la app después de un rato (o al día siguiente), todo al corriente
+  useEffect(() => {
+    let salio = 0
+    const alCambiar = () => {
+      if (document.hidden) { salio = Date.now(); return }
+      if (salio && Date.now() - salio > 60000) window.dispatchEvent(new Event('kiuvo:sincronizado'))
+    }
+    document.addEventListener('visibilitychange', alCambiar)
+    return () => document.removeEventListener('visibilitychange', alCambiar)
+  }, [])
+
   const goKanban = (stageId) => { setKanbanJump(stageId ? { stage: stageId, ts: Date.now() } : null); setScreen('embudo') }
   const handleNotifNavigate = ({ screen: s, stage }) => {
     if (stage) setKanbanJump({ stage, ts: Date.now() })
@@ -89,12 +103,20 @@ export default function MobileApp({ dark, onToggleDark }) {
   const refrescar = () => setRefreshKey(k => k + 1)
 
   async function abrirTarea(t) {
-    const { data: p } = await supabase.from('prospects')
+    let { data: p } = await supabase.from('prospects')
       .select('id, name, stage_id, contact, phone, address, lat, lng, business_id, next_action, next_at')
       .eq('id', t.prospect_id).maybeSingle()
-    if (!p) return
+    // Sin señal: el de la última copia del embudo
+    p ||= embudoGuardado(user.id)?.prospects.find(x => x.id === t.prospect_id)
+    if (!p) { addToast({ message: 'No se pudo abrir. Revisa tu señal e intenta otra vez.', kind: 'error' }); return }
     if (t.kind === 'quote') setCotizar({ prospect: p, venta: p.stage_id === 'cierre' })
     else setRegistro(lugarDeProspecto(p))
+  }
+
+  function salir() {
+    const n = getQueueCount()
+    if (n && !window.confirm(`Tienes ${n} registro${n > 1 ? 's' : ''} sin enviar en este teléfono. Si sales, se mandan hasta que vuelvas a entrar. ¿Salir?`)) return
+    signOut()
   }
 
   const goAgenda = () => setScreen('agenda')
@@ -151,13 +173,13 @@ export default function MobileApp({ dark, onToggleDark }) {
           <MenuRow icon="user-circle" title="Perfil" sub="Foto, nombre y preferencias" onClick={() => setMasSubScreen('perfil')} />
         </Card>
         <Card flush style={{ marginTop: 12 }}>
-          <MenuRow danger icon="logout" title="Cerrar sesión" sub="Salir de la cuenta" onClick={signOut} />
+          <MenuRow danger icon="logout" title="Cerrar sesión" sub="Salir de la cuenta" onClick={salir} />
         </Card>
       </div>
     )
 
   return (
-    <div className={`kiuvo${dark ? ' kiuvo-dark' : ''}`} style={{
+    <div id="marco-vendedor" className={`kiuvo${dark ? ' kiuvo-dark' : ''}`} style={{
       width: '100%', height: '100%', background: 'var(--bg)',
       position: 'relative', overflow: 'hidden',
     }}>
@@ -195,7 +217,7 @@ export default function MobileApp({ dark, onToggleDark }) {
           />
         </Suspense>
       )}
-      {showNewProspect   && <NewProspectModal  onClose={() => setShowNewProspect(false)} />}
+      {showNewProspect   && <NewProspectModal onCreated={refrescar} onClose={() => setShowNewProspect(false)} />}
       {showNotifications && (
         <NotificationsPanel
           onClose={() => setShowNotifications(false)}
@@ -209,7 +231,7 @@ export default function MobileApp({ dark, onToggleDark }) {
           dismissRead={notifications.dismissRead}
         />
       )}
-      {showQuote         && <Suspense fallback={null}><QuoteModal onClose={() => setShowQuote(false)} /></Suspense>}
+      {showQuote         && <Suspense fallback={null}><QuoteModal onClose={() => { setShowQuote(false); refrescar() }} /></Suspense>}
       {showWhatsApp      && <WhatsAppModal     onClose={() => setShowWhatsApp(false)} />}
       {showReactivador   && <ReactivadorModal  onClose={() => setShowReactivador(false)} onSchedule={scheduleReactivation} />}
     </div>

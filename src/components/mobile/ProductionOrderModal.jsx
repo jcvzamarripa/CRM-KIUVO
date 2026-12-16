@@ -1,15 +1,15 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import Icon from '../shared/Icon'
 import { Sheet, Button, Card, Label, Segmented, SearchInput, Empty } from '../ui'
 import { useProducts } from '../../hooks/useProducts'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 
-const fmt = n => '$' + (n ?? 0).toLocaleString('es-MX', { minimumFractionDigits: 0 })
+const fmt = n => '$' + (n ?? 0).toLocaleString('es-MX', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
 
 const stepBtn = { width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--fg)' }
 
-export default function ProductionOrderModal({ prospect, onClose, onCreated }) {
+export default function ProductionOrderModal({ prospect, onClose }) {
   const { user } = useAuth()
   const { products: allProducts } = useProducts()
   const [items,      setItems]      = useState([])
@@ -19,6 +19,30 @@ export default function ProductionOrderModal({ prospect, onClose, onCreated }) {
   const [submitting, setSubmitting] = useState(false)
   const [error,      setError]      = useState('')
   const [done,       setDone]       = useState(false)
+  const [enviada,    setEnviada]    = useState(null)
+
+  // Lo vendido ya se capturó una vez: la orden sale de ahí
+  useEffect(() => {
+    let vigente = true
+    Promise.all([
+      supabase.from('quotes')
+        .select('id, items:quote_items ( id, product_name, sku, unit, quantity, unit_price, discount_pct )')
+        .eq('prospect_id', prospect.id).eq('status', 'approved')
+        .order('approved_at', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('production_orders').select('created_at, status')
+        .eq('prospect_id', prospect.id).neq('status', 'rejected')
+        .order('created_at', { ascending: false }).limit(1).maybeSingle(),
+    ]).then(([venta, orden]) => {
+      if (!vigente) return
+      setEnviada(orden.data)
+      const vendido = (venta.data?.items || []).map(i => ({
+        id: i.id, name: i.product_name, sku: i.sku, unit: i.unit || 'pza',
+        qty: i.quantity, price: Number(i.unit_price), discountPct: Math.max(i.discount_pct ?? 0, 0),
+      }))
+      setItems(prev => (prev.length ? prev : vendido))
+    })
+    return () => { vigente = false }
+  }, [prospect.id])
 
   const cats = useMemo(() =>
     ['Todos', ...Array.from(new Set(allProducts.map(p => p.category))).sort()],
@@ -80,7 +104,6 @@ export default function ProductionOrderModal({ prospect, onClose, onCreated }) {
 
     setDone(true)
     setSubmitting(false)
-    onCreated?.()
   }
 
   // ── Success screen ────────────────────────────────────────────────
@@ -133,6 +156,11 @@ export default function ProductionOrderModal({ prospect, onClose, onCreated }) {
       }
     >
       <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--fg-secondary)', marginBottom: 20 }}>{prospect.name}</div>
+      {enviada && (
+        <Card style={{ background: 'var(--warning-bg)', marginBottom: 20, fontSize: 15 }}>
+          Ya mandaste una orden de este cliente el {new Date(enviada.created_at).toLocaleDateString('es-MX', { day: 'numeric', month: 'long' })}. Manda otra solo si es un pedido nuevo.
+        </Card>
+      )}
 
       {/* Items added */}
       {items.length > 0 && (

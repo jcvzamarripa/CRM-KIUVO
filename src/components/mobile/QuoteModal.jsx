@@ -2,13 +2,17 @@ import React, { useState, useMemo, useEffect, useRef } from 'react'
 import { pdf } from '@react-pdf/renderer'
 import Icon from '../shared/Icon'
 import { Sheet, Button, Card, Pill, Label, Segmented, SearchInput, Field, Empty } from '../ui'
-import { getDiscount, getEffectivePrice } from '../../lib/productsStore'
+import { getDiscount } from '../../lib/productsStore'
 import { useProducts } from '../../hooks/useProducts'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import MandarPDF from '../shared/MandarPDF'
 import { resolverCliente } from '../../lib/clientes'
-import { esFallaDeRed, haySenal } from '../../lib/checkin'
+import { esFallaDeRed, haySenal, conLimite } from '../../lib/checkin'
+import { guardarCotizacion } from '../../lib/guardarCotizacion'
+import { logo } from '../../lib/enviarCotizacion'
+import { dayStartISO } from '../../lib/dates'
+import { useToast } from '../../contexts/ToastContext'
 import { paradasGuardadas } from '../../hooks/useMiRuta'
 import { QuotePDFDoc } from '../../lib/quotePDF'
 import useOnlineStatus from '../../hooks/useOnlineStatus'
@@ -16,7 +20,9 @@ import { enqueue } from '../../lib/offlineQueue'
 import SchoolPackageModal from './SchoolPackageModal'
 import { saveFile, isIOS } from '../../lib/saveFile'
 
-const fmt  = n => '$' + n.toLocaleString('es-MX', { minimumFractionDigits: 0 })
+const fmt  = n => '$' + n.toLocaleString('es-MX', { minimumFractionDigits: Math.abs(n - Math.round(n)) < 0.005 ? 0 : 2, maximumFractionDigits: 2 })
+// Se enciende cuando el envío por correo esté configurado en el servidor
+const CORREO_LISTO = false
 const fmtPct = n => `${n}%`
 
 function effectivePrice(item) {
@@ -42,7 +48,7 @@ function computeDiscount(product, qty) {
 }
 
 // ── SuccessView ───────────────────────────────────────────────────
-function SuccessView({ items, prospectId, prospectName, contactName, prospectEmail, prospectPhone, sellerName, pdfFile, venta, total, iva, onClose }) {
+function SuccessView({ items, prospectId, prospectName, contactName, prospectEmail, prospectPhone, sellerName, pdfFile, pdfFallo, onReintentarPDF, enCola, siguiente, onSiguiente, venta, total, iva, onClose }) {
   const savings = items.reduce((s, i) => s + (i.price - effectivePrice(i)) * i.qty, 0)
 
   // Email states
@@ -121,6 +127,7 @@ function SuccessView({ items, prospectId, prospectName, contactName, prospectEma
         {prospectName && <><b style={{ color: 'var(--fg)' }}>{prospectName}</b> · </>}
         {items.length} producto{items.length !== 1 ? 's' : ''}
       </div>
+      {enCola && <Pill tone="warning" icon="cloud-off">Guardada en el teléfono · se envía sola al volver la señal</Pill>}
 
       {/* Items summary */}
       <Card style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -165,11 +172,11 @@ function SuccessView({ items, prospectId, prospectName, contactName, prospectEma
       {/* Actions */}
       <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
 
-        <MandarPDF archivo={pdfFile} telefono={prospectPhone} mensaje={waMessage}
+        <MandarPDF archivo={pdfFile} telefono={prospectPhone} mensaje={waMessage} onReintentar={pdfFallo ? onReintentarPDF : undefined}
           onTelefono={tel => { if (prospectId) supabase?.from('prospects').update({ phone: tel }).eq('id', prospectId).then(() => {}) }} />
 
         {/* Email */}
-        {emailStep === 'sent' ? (
+        {!CORREO_LISTO ? null : emailStep === 'sent' ? (
           <div style={{
             width: '100%', padding: '12px 14px', borderRadius: 'var(--r-md)', fontSize: 15,
             background: 'var(--success-bg)', color: 'var(--success-fg)',
@@ -210,7 +217,9 @@ function SuccessView({ items, prospectId, prospectName, contactName, prospectEma
           </Button>
         )}
 
-        <Button variant="soft" block onClick={onClose}>Listo, seguir</Button>
+        {siguiente
+          ? <Button size="lg" block onClick={onSiguiente}>Siguiente: {siguiente.nombre}</Button>
+          : <Button variant="soft" block onClick={onClose}>Listo, seguir</Button>}
       </div>
     </div>
   )
@@ -263,10 +272,11 @@ const centavos = n => Math.round(n * 100) / 100
 
 // ── Main ──────────────────────────────────────────────────────────
 /** venta: lo que se captura ya se vendió; se guarda como aprobado y cuenta para la meta. */
-export default function QuoteModal({ onClose, onGenerated, venta = false, visitId = null, initialProspectId = null, initialProspectName = '', initialContactName = '', initialPhone = '' }) {
+export default function QuoteModal({ onClose, onGenerated, venta = false, visitId = null, initialProspectId = null, initialProspectName = '', initialContactName = '', initialPhone = '', siguiente = null, onSiguiente }) {
   const { user, profile } = useAuth()
   const { products: allProducts } = useProducts()
   const isOnline = useOnlineStatus()
+  const { addToast } = useToast()
 
   const [step, setStep]               = useState('form')
   const [search, setSearch]           = useState('')
@@ -281,6 +291,11 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
   const [submitting, setSubmitting]       = useState(false)
   const [serverError, setServerError]     = useState('')
   const [pdfFile, setPdfFile]             = useState(null)   // { blob, name }
+  const [pdfFallo, setPdfFallo]           = useState(false)
+  const [enCola, setEnCola]               = useState(false)  // quedó en el teléfono, sin señal
+  const [previa, setPrevia]               = useState(null)   // cotización por cerrar o venta de hoy
+  const numeroRef = useRef(null)
+  const partidaIds = useRef({})
   const [specialPriceEditing, setSpecialPriceEditing] = useState(null)
   const [specialPriceInput, setSpecialPriceInput]     = useState('')
   const [showSchoolPkg, setShowSchoolPkg]             = useState(false)
@@ -298,6 +313,38 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
   const [paymentOther, setPaymentOther]   = useState('')          // free text when "Otro"
   const paymentTerms = paymentSel === 'Otro' ? paymentOther : paymentSel
   const [deliveryTime, setDeliveryTime]   = useState('7 días hábiles')
+
+  // Antes de anotar una venta: si ya se cotizó o ya se anotó, que no se cuente dos veces
+  useEffect(() => {
+    if (!venta || !prospectId || !supabase) return
+    let vigente = true
+    supabase.from('quotes')
+      .select('id, total, status, approved_at, items:quote_items ( product_name, quantity )')
+      .eq('prospect_id', prospectId).in('status', ['sent', 'approved'])
+      .order('created_at', { ascending: false }).limit(10)
+      .then(({ data }) => {
+        if (!vigente || !data) return
+        const hoy = new Date(dayStartISO())
+        setPrevia(data.find(q => q.status === 'approved' && new Date(q.approved_at) >= hoy)
+          || data.find(q => q.status === 'sent') || null)
+      })
+    return () => { vigente = false }
+  }, [venta, prospectId])
+
+  async function cerrarPrevia() {
+    setSubmitting(true); setServerError('')
+    try {
+      const { error } = await conLimite(
+        supabase.from('quotes').update({ status: 'approved' }).eq('id', previa.id), 12000)
+      if (error) throw error
+      addToast({ message: `¡Venta cerrada por ${fmt(Number(previa.total))}!`, kind: 'success' })
+      onGenerated?.(prospectName, previa.total)
+      onClose()
+    } catch {
+      setServerError('No se pudo cerrar la venta. Revisa tu señal e intenta otra vez.')
+      setSubmitting(false)
+    }
+  }
 
   // Load seller's prospects — con caché offline
   useEffect(() => {
@@ -357,7 +404,8 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
     if (qty < 1) { removeItem(id); return }
     setItems(prev => prev.map(i => {
       if (i.id !== id) return i
-      const disc = computeDiscount(i, qty)
+      // El paquete escolar ya trae su propio descuento
+      const disc = i._school ? i.discountPct : computeDiscount(i, qty)
       return { ...i, qty, discountPct: disc }
     }))
   }
@@ -378,7 +426,8 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
 
   function openSpecialPrice(item) {
     setSpecialPriceEditing(item.id)
-    setSpecialPriceInput(String(Math.round(effectivePrice(item))))
+    // Sin el descuento adicional: ese se aplica después, sobre este precio
+    setSpecialPriceInput(String(centavos(effectivePrice({ ...item, extraDiscount: null }))))
   }
   function confirmSpecialPrice(id) {
     const val = parseFloat(specialPriceInput)
@@ -397,7 +446,8 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
     setExtraDiscInput(item.extraDiscount?.value != null ? String(item.extraDiscount.value) : '')
   }
   function confirmExtraDisc(id) {
-    const val = parseFloat(extraDiscInput)
+    const escrito = parseFloat(extraDiscInput)
+    const val = extraDiscType === 'pct' ? Math.min(escrito, 100) : escrito
     if (!isNaN(val) && val > 0) {
       setItems(prev => prev.map(i => i.id === id
         ? { ...i, extraDiscount: { type: extraDiscType, value: val } }
@@ -429,245 +479,121 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
     if (!on && CON_TARJETA.has(paymentSel)) setPaymentSel('Efectivo')
   }
 
+  async function prepararPDF() {
+    setPdfFallo(false)
+    try {
+      const numero = numeroRef.current
+      const blob = await pdf(
+        <QuotePDFDoc
+          quoteId={quoteId}
+          quoteNumber={numero}
+          prospectName={prospectName}
+          contactName={contactName}
+          sellerName={profile?.full_name}
+          items={items.map(i => ({
+            ...i,
+            price:          i.specialPrice != null ? i.specialPrice : i.price,
+            discountPct:    i.specialPrice != null ? 0 : i.discountPct,
+            isSpecialPrice: i.specialPrice != null,
+          }))}
+          date={new Date()}
+          paymentTerms={paymentTerms}
+          conIva={conIva}
+          deliveryTime={deliveryTime}
+          logoUrl={await logo()}
+        />
+      ).toBlob()
+
+      const limpio = (prospectName || 'cotizacion').replace(/[/\\:*?"<>|]/g, '').trim()
+      const name = numero ? `${limpio} - ${numero}.pdf` : `${limpio}.pdf`
+      setPdfFile({ blob, name })
+      // En iPhone no se descarga solo: la pantalla de éxito ofrece el botón
+      if (!isIOS()) saveFile(blob, name)
+
+      // La copia de la oficina sube aparte; si falla, el PDF se rehace con lo guardado
+      if (numero) {
+        const ruta = `${user.id}/${quoteId}.pdf`
+        const { error } = await supabase.storage.from('cotizaciones')
+          .upload(ruta, blob, { contentType: 'application/pdf', upsert: true })
+        if (!error) await supabase.from('quotes').update({ pdf_path: ruta }).eq('id', quoteId)
+      }
+    } catch (e) {
+      console.error('PDF error:', e)
+      setPdfFallo(true)
+    }
+  }
+
   const handleSubmit = async () => {
     if (!canSubmit) return
     setSubmitting(true)
     setServerError('')
 
-    // ── Sin señal: se guarda en el teléfono y el PDF se genera aquí mismo ─────
-    const guardarSinSenal = async () => {
-      const tempId = quoteId
-      enqueue({
-        type: 'INSERT_QUOTE',
-        table: 'quotes',
-        payload: {
-          tempId,
-          prospect_id:  prospectId ?? null,
-          seller_id:    user.id,
-          status:       venta ? 'approved' : 'sent',
-          total,
-          iva,
-          payment_method: paymentTerms || null,
-          notes:        !prospectId && prospectName ? prospectName : null,
-          // Datos para regenerar PDF y items al sincronizar
-          _sync: {
-            visitId,
-            negocio,
-            phone: initialPhone || null,
-            conIva,
-            prospectName,
-            contactName,
-            sellerName:    profile?.full_name || '',
-            paymentTerms,
-            deliveryTime,
-            items: items.map(i => ({
-              name:           i.name,
-              sku:            i.sku  ?? null,
-              unit:           i.unit ?? null,
-              qty:            i.qty,
-              price:          i.price,
-              discountPct:    i.specialPrice != null ? -1 : (i.discountPct ?? 0),
-              unitPrice:      effectivePrice(i),
-              isSpecialPrice: i.specialPrice != null,
-            })),
-          },
-        },
-      })
-
-      // Generar PDF localmente para descarga/compartir inmediata
-      try {
-        let logoDataUrl = null
-        try {
-          const r = await fetch(window.location.origin + '/kiuvo-logo.png')
-          if (r.ok) {
-            const buf   = await (await r.blob()).arrayBuffer()
-            const bytes = new Uint8Array(buf)
-            let b = ''; bytes.forEach(x => { b += String.fromCharCode(x) })
-            logoDataUrl = `data:image/png;base64,${btoa(b)}`
-          }
-        } catch (_) {}
-
-        const offlineQuoteNum = `OFF-${Date.now().toString().slice(-4)}`
-        const blob = await pdf(
-          <QuotePDFDoc
-            quoteId={tempId}
-            prospectName={prospectName}
-            contactName={contactName}
-            sellerName={profile?.full_name}
-            items={items.map(i => ({
-                ...i,
-                price:        i.specialPrice != null ? i.specialPrice : i.price,
-                discountPct:  i.specialPrice != null ? 0 : i.discountPct,
-                isSpecialPrice: i.specialPrice != null,
-              }))}
-            date={new Date()}
-            paymentTerms={paymentTerms}
-            conIva={conIva}
-            deliveryTime={deliveryTime}
-            logoUrl={logoDataUrl}
-          />
-        ).toBlob()
-
-        const safeName = (prospectName || 'cotizacion').replace(/[/\\:*?"<>|]/g, '').trim()
-        const name = `${safeName} - ${offlineQuoteNum}.pdf`
-        setPdfFile({ blob, name })
-        // En iPhone no se descarga solo: la pantalla de éxito ofrece el botón
-        if (!isIOS()) saveFile(blob, name)
-      } catch (pdfErr) {
-        console.warn('[QuoteModal offline] PDF error:', pdfErr)
-      }
-
-      onGenerated?.(prospectName, total)
-      setSubmitting(false)
-      setStep('success')
+    const ahora = new Date().toISOString()
+    const cabecera = {
+      id:             quoteId,
+      prospect_id:    prospectId ?? null,
+      seller_id:      user.id,
+      status:         venta ? 'approved' : 'sent',
+      total,
+      iva,
+      payment_method: paymentTerms || null,
+      created_at:     ahora,
+      ...(venta && { approved_at: ahora }),
     }
-    if (!isOnline || !(await haySenal())) return guardarSinSenal()
+    const partidas = items.map(i => ({
+      id:             (partidaIds.current[i.id] ||= crypto.randomUUID()),
+      name:           i.name,
+      sku:            i.sku  ?? null,
+      unit:           i.unit ?? null,
+      qty:            i.qty,
+      price:          i.price,
+      discountPct:    i.specialPrice != null ? -1 : (i.discountPct ?? 0),
+      unitPrice:      effectivePrice(i),
+      isSpecialPrice: i.specialPrice != null,
+    }))
 
-    // Toda cotización lleva a alguien en el embudo: si no, nadie le da seguimiento
-    let clienteId = null
+    let guardadaAqui = false
     try {
-      clienteId = await resolverCliente({
-        prospectId, visitId, nombre: prospectName, contacto: contactName,
-        telefono: initialPhone, negocio, sellerId: user.id,
-      })
+      if (!isOnline || !(await haySenal())) throw new Error('sin señal')
+      const [clienteId, numero] = await conLimite((async () => {
+        // Toda cotización lleva a alguien en el embudo: si no, nadie le da seguimiento
+        const cliente = await resolverCliente({
+          prospectId, visitId, nombre: prospectName, contacto: contactName,
+          telefono: initialPhone, negocio, sellerId: user.id, nuevoId: quoteId,
+        })
+        return [cliente, await guardarCotizacion({ ...cabecera, prospect_id: cliente }, partidas)]
+      })(), 12000)
+      setProspectId(clienteId)
+      numeroRef.current = numero
     } catch (e) {
-      // Incluye "la visita aún no se sincroniza": la cola la manda después
-      if (esFallaDeRed(e)) return guardarSinSenal()
-      setServerError(`No se pudo guardar el cliente: ${e.message}`)
-      setSubmitting(false)
-      return
-    }
-    setProspectId(clienteId)
-
-    // 1 — Get next sequential number for this seller
-    const { data: lastNum } = await supabase
-      .from('quotes')
-      .select('quote_number')
-      .eq('seller_id', user.id)
-      .not('quote_number', 'is', null)
-      .order('quote_number', { ascending: false })
-      .limit(1)
-      .maybeSingle()
-    const quoteNumber = (lastNum?.quote_number ?? 0) + 1
-
-    // 2 — Save quote header
-    const { data: quote, error: qErr } = await supabase
-      .from('quotes')
-      .insert({
-        prospect_id:  clienteId,
-        seller_id:    user.id,
-        status:       venta ? 'approved' : 'sent',
-        total,
-        quote_number: quoteNumber,
-        id:           quoteId,
-        iva,
-        payment_method: paymentTerms || null,
-      })
-      .select()
-      .single()
-
-    if (qErr && esFallaDeRed(qErr)) return guardarSinSenal()
-    if (qErr) {
-      console.error('quotes insert error:', qErr)
-      setServerError(
-        qErr.code === '42501'
-          ? 'Sin permiso para guardar cotizaciones. Verifica las políticas RLS en Supabase.'
-          : `No se pudo guardar la cotización: ${qErr.message}`
-      )
-      setSubmitting(false)
-      return
-    }
-
-    // 3 — Save quote items
-    const { error: itemsErr } = await supabase
-      .from('quote_items')
-      .insert(
-        items.map(i => ({
-          quote_id:       quote.id,
-          product_name:   i.name,
-          sku:            i.sku  ?? null,
-          unit:           i.unit ?? null,
-          quantity:       i.qty,
-          unit_price:     effectivePrice(i),
-          discount_pct:   i.specialPrice != null ? -1 : (i.discountPct ?? 0),
-        }))
-      )
-
-    if (itemsErr) {
-      console.error('quote_items insert error:', itemsErr)
-      setServerError(
-        itemsErr.code === '42501'
-          ? 'Sin permiso para guardar los productos. Falta la política RLS de quote_items en Supabase.'
-          : `Error al registrar los productos: ${itemsErr.message}`
-      )
-      setSubmitting(false)
-      return
-    }
-
-    // 4 — Generate PDF blob
-    try {
-      // Pre-fetch logo as base64 so the PDF worker doesn't need to do a separate request
-      let logoDataUrl = null
+      // Sin señal (o la visita aún no sube): se queda en el teléfono y la cola la manda
       try {
-        const logoRes = await fetch(window.location.origin + '/kiuvo-logo.png')
-        if (logoRes.ok) {
-          const logoBlob   = await logoRes.blob()
-          const logoBuffer = await logoBlob.arrayBuffer()
-          const logoBytes  = new Uint8Array(logoBuffer)
-          let binary = ''
-          logoBytes.forEach(b => { binary += String.fromCharCode(b) })
-          logoDataUrl = `data:image/png;base64,${btoa(binary)}`
-        }
-      } catch (_) { /* logo fetch failed — PDF will use fallback K box */ }
-
-      const blob = await pdf(
-        <QuotePDFDoc
-          quoteId={quote.id}
-          prospectName={prospectName}
-          contactName={contactName}
-          sellerName={profile?.full_name}
-          items={items.map(i => ({
-                ...i,
-                price:        i.specialPrice != null ? i.specialPrice : i.price,
-                discountPct:  i.specialPrice != null ? 0 : i.discountPct,
-                isSpecialPrice: i.specialPrice != null,
-              }))}
-          date={new Date()}
-          paymentTerms={paymentTerms}
-          conIva={conIva}
-          deliveryTime={deliveryTime}
-          logoUrl={logoDataUrl}
-        />
-      ).toBlob()
-
-      // 5 — Upload to Supabase Storage
-      const pdfPath = `${user.id}/${quote.id}.pdf`
-      const { error: uploadErr } = await supabase.storage
-        .from('cotizaciones')
-        .upload(pdfPath, blob, { contentType: 'application/pdf', upsert: true })
-
-      if (!uploadErr) {
-        // Save path back to the quote row
-        await supabase.from('quotes').update({ pdf_path: pdfPath }).eq('id', quote.id)
-      } else {
-        console.warn('[QuoteModal] storage upload:', uploadErr.message)
+        if (!esFallaDeRed(e)) throw e
+        const { id, ...resto } = cabecera
+        enqueue({
+          type: 'INSERT_QUOTE', table: 'quotes',
+          payload: {
+            tempId: id, ...resto,
+            _sync: {
+              visitId, negocio, phone: initialPhone || null, conIva, prospectName, contactName,
+              sellerName: profile?.full_name || '', paymentTerms, deliveryTime, items: partidas,
+            },
+          },
+        })
+        guardadaAqui = true
+      } catch (grave) {
+        console.error('[cotización]', grave)
+        setServerError(`No se pudo guardar: ${grave.message}`)
+        setSubmitting(false)
+        return
       }
-
-      const safeName = (prospectName || 'cotizacion').replace(/[/\\:*?"<>|]/g, '').trim()
-      const name = `${safeName} - ${quoteNumber}.pdf`
-      setPdfFile({ blob, name })
-      // En iPhone no se descarga solo: la pantalla de éxito ofrece el botón
-      if (!isIOS()) saveFile(blob, name)
-    } catch (pdfErr) {
-      console.error('PDF error:', pdfErr)
-      setServerError(`Error PDF: ${pdfErr?.message || String(pdfErr)}`)
-      setSubmitting(false)
-      return
     }
 
-    onGenerated?.(prospectName, total)
+    setEnCola(guardadaAqui)
     setSubmitting(false)
     setStep('success')
+    onGenerated?.(prospectName, total)
+    prepararPDF()
   }
 
   // Filtered prospect dropdown
@@ -700,6 +626,11 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
           prospectPhone={initialPhone || negocio?.telefono || prospects.find(p => p.id === prospectId)?.phone || ''}
           sellerName={profile?.full_name}
           pdfFile={pdfFile}
+          pdfFallo={pdfFallo}
+          onReintentarPDF={prepararPDF}
+          enCola={enCola}
+          siguiente={siguiente}
+          onSiguiente={onSiguiente}
           onClose={onClose}
         />
       </Sheet>
@@ -718,7 +649,7 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
       <Sheet
         full
         title={venta ? '¿Qué se vendió?' : 'Cotizar'}
-        onClose={onClose}
+        onClose={submitting ? () => {} : onClose}
         footer={
           <>
             {items.length > 0 && (
@@ -819,6 +750,23 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
           )}
         </div>
           </>
+        )}
+
+        {previa && items.length === 0 && (
+          <Card style={{ marginBottom: 22, background: previa.status === 'sent' ? 'var(--surface)' : 'var(--warning-bg)' }}>
+            <div style={{ fontSize: 16, fontWeight: 600 }}>
+              {previa.status === 'sent' ? `¿Compró lo que le cotizaste? ${fmt(Number(previa.total))}` : `Hoy ya anotaste una venta de ${fmt(Number(previa.total))}`}
+            </div>
+            <div style={{ fontSize: 14, color: 'var(--fg-secondary)', margin: '4px 0 0', lineHeight: 1.4 }}>
+              {(previa.items || []).map(i => `${i.quantity} × ${i.product_name}`).join(', ')}
+            </div>
+            {previa.status === 'sent'
+              ? <>
+                  <Button variant="accent" size="lg" block icon="star" loading={submitting} onClick={cerrarPrevia} style={{ margin: '14px 0 8px' }}>Sí, compró eso</Button>
+                  <div style={{ fontSize: 14, color: 'var(--fg-secondary)', textAlign: 'center' }}>Si se llevó otra cosa, escógela aquí abajo</div>
+                </>
+              : <div style={{ fontSize: 14, marginTop: 8 }}>Sigue solo si es otra venta.</div>}
+          </Card>
         )}
 
         {/* Items added */}
@@ -966,7 +914,7 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
                         onChange={e => setExtraDiscInput(e.target.value)}
                         onKeyDown={e => { if (e.key === 'Enter') confirmExtraDisc(item.id) }}
                         autoFocus
-                        placeholder={extraDiscType === 'pct' ? 'Ej. 10' : 'Ej. 500'}
+                        placeholder={extraDiscType === 'pct' ? 'Ej. 10' : '$ por pieza'}
                         style={{ flex: '1 1 90px', minWidth: 0 }}
                       />
                       <Button onClick={() => confirmExtraDisc(item.id)}>Listo</Button>
@@ -977,13 +925,13 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
                   ) : item.extraDiscount?.value > 0 ? (
                     <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                       <Button variant="outline" size="sm" onClick={() => openExtraDisc(item)} style={{ flex: 1, minHeight: 44, minWidth: 0, whiteSpace: 'normal' }}>
-                        Dto. adicional: {item.extraDiscount.type === 'pct' ? `−${item.extraDiscount.value}%` : `−${fmt(item.extraDiscount.value)}`} · Final: {fmt(effectivePrice(item))}
+                        Dto. adicional: {item.extraDiscount.type === 'pct' ? `−${item.extraDiscount.value}%` : `−${fmt(item.extraDiscount.value)}`} por pieza · Queda en {fmt(effectivePrice(item))}
                       </Button>
                       <Button variant="soft" size="sm" onClick={() => removeExtraDisc(item.id)} style={{ minHeight: 44 }}>Quitar</Button>
                     </div>
                   ) : (
                     <Button variant="outline" size="sm" block onClick={() => openExtraDisc(item)} style={{ marginTop: 8, minHeight: 44 }}>
-                      % / $ Descuento adicional
+                      % / $ Descuento por pieza
                     </Button>
                   )}
                 </Card>

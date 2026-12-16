@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import Icon from '../shared/Icon'
+import { enqueue, getQueue, dequeue } from '../../lib/offlineQueue'
+import { esFallaDeRed } from '../../lib/checkin'
+import Flotante from '../shared/Flotante'
 import { Button, IconButton, Card, Pill, Chip, Sheet, Label, Segmented, Empty, Bone } from '../ui'
 import { STAGE_BY_ID } from '../../constants/stages'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
@@ -703,7 +706,16 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
       setLoading(false)
       return
     }
-    setLoading(true)
+    const CLAVE = `kiuvo_agenda_${user.id}`
+    // Lo agendado sin señal aún no está en la base ni en la copia
+    const conCola = base => {
+      const enCola = getQueue().filter(i => i.table === 'agenda_events').map(i => i.payload)
+      return [...base, ...enCola.filter(e => !base.some(d => d.id === e.id))]
+    }
+    try {
+      const copia = conCola(JSON.parse(localStorage.getItem(CLAVE)) || [])
+      if (copia.length) { setEvents(copia.map(normalize)); setLoading(false) }
+    } catch { /* sin copia */ }
     const { data, error } = await supabase
       .from('agenda_events')
       .select('id, date, start_time, end_time, type, name, contact, seller_id, stage, address, notes, prospect_id')
@@ -712,10 +724,12 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
       .order('start_time', { ascending: true })
 
     if (error) {
+      // Sin señal: se queda la última agenda que se vio
       console.warn('[AgendaScreen] load error:', error.message, error.code)
-      setSaveError(`Error al cargar eventos: ${error.message}`)
+    } else {
+      setEvents(conCola(data).map(normalize))
+      try { localStorage.setItem(CLAVE, JSON.stringify(data)) } catch { /* sin espacio */ }
     }
-    setEvents((data ?? []).map(normalize))
     setLoading(false)
   }, [user.id])
 
@@ -808,7 +822,8 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
       return
     }
 
-    // Optimistic
+    // El id lo pone el teléfono: si se va la señal, la cola lo manda sin duplicar
+    ev = { ...ev, id: crypto.randomUUID() }
     setEvents(prev => [...prev, ev].sort((a, b) => a.date - b.date))
 
     // Persist a agenda_events (tabla canónica)
@@ -816,9 +831,8 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
     const d   = ev.date
     const end = new Date(d.getTime() + (ev.duration || 60) * 60000)
 
-    const { data, error } = await supabase
-      .from('agenda_events')
-      .insert({
+    const fila = {
+        id:          ev.id,
         seller_id:   user.id,
         date:        `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`,
         start_time:  `${pad(d.getHours())}:${pad(d.getMinutes())}`,
@@ -830,14 +844,16 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
         address:     ev.address     || '',
         notes:       ev.notes       || '',
         prospect_id: ev.prospect_id || null,
-      })
-      .select()
-      .single()
+    }
+    const { data, error } = await supabase.from('agenda_events').insert(fila).select().single()
 
     if (!error && data) {
       // Reemplaza el evento temporal con el real (tiene el UUID de Supabase)
       setEvents(prev => prev.map(e => e.id === ev.id ? normalize(data) : e))
       setSaveError(null)
+    } else if (error && esFallaDeRed(error)) {
+      try { enqueue({ type: 'EVENTO', table: 'agenda_events', payload: fila }) }
+      catch (e) { setSaveError(e.message) }
     } else if (error) {
       console.error('[AgendaScreen] handleAddEvent error:', error.message, error)
       setSaveError(`No se pudo guardar el evento: ${error.message}`)
@@ -849,6 +865,13 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
   async function handleDeleteEvent(id) {
     if (!isSupabaseConfigured || !supabase) return
     const backup = events.find(e => e.id === id)
+    // Si todavía no salía del teléfono, basta con quitarla de la cola
+    const enCola = getQueue().find(i => i.table === 'agenda_events' && i.payload.id === id)
+    if (enCola) {
+      dequeue(enCola.id)
+      setEvents(prev => prev.filter(e => e.id !== id))
+      return
+    }
     // Optimistic: quitar de la UI
     setEvents(prev => prev.filter(e => e.id !== id))
 
@@ -1024,10 +1047,12 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
       )}
 
       {/* ── FAB ── */}
-      <button onClick={() => setShowAdd(true)} className="k-fab" style={{ position: 'fixed' }}>
-        <Icon name="plus" size={24} />
-        Nuevo evento
-      </button>
+      <Flotante>
+        <button onClick={() => setShowAdd(true)} className="k-fab">
+          <Icon name="plus" size={24} />
+          Nuevo evento
+        </button>
+      </Flotante>
 
       {/* ── Modals ── */}
       {showAdd       && <AddEventModal      initialDate={selected}  prefill={addPrefill} onSave={handleAddEvent} onClose={() => { setShowAdd(false); setAddPrefill(null) }}    />}

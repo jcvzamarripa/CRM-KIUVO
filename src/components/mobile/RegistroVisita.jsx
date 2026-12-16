@@ -6,6 +6,7 @@ import { isSupabaseConfigured } from '../../lib/supabase'
 import { getPosition, distanceM, fmtDistance } from '../../lib/geo'
 import { pickPhoto, compressImage } from '../../lib/photo'
 import { sendVisita, queueVisita, esFallaDeRed, conLimite, haySenal } from '../../lib/checkin'
+import { getQueue } from '../../lib/offlineQueue'
 import { localDateStr, addDays, relativeDay } from '../../lib/dates'
 import { siguientePaso, telefono10 } from '../../lib/siguiente'
 import { RESULTADOS, RESULTADO_POR_ID, MOTIVOS, ABRE } from '../../lib/resultados'
@@ -47,6 +48,8 @@ export default function RegistroVisita({ lugar: inicial, siguiente, onCerrar, on
           initialContactName={cotiza.contacto}
           initialPhone={cotiza.telefono}
           onClose={onCerrar}
+          siguiente={siguiente}
+          onSiguiente={onSiguiente}
         />
       </Suspense>
     )
@@ -89,12 +92,15 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   const urlRef = useRef(null)
   const llegadaRef = useRef(null)   // la primera foto marca la llegada: de ahí sale el tiempo de ruta
   const detalleRef = useRef(null)
+  const lecturaRef = useRef(null)   // lectura del GPS en curso
+  const posRef = useRef(null)       // la más reciente
 
-  function ubicar() {
-    setGpsLeido({ status: 'loading' })
-    getPosition()
-      .then(pos => setGpsLeido({ status: 'ok', ...pos }))
-      .catch(err => setGpsLeido({ status: err.code === 1 ? 'denied' : 'error' }))
+  // aMedias: ya hay una posición en pantalla; se cambia solo si llega una mejor
+  function ubicar({ aMedias = false } = {}) {
+    if (!aMedias) setGpsLeido({ status: 'loading' })
+    lecturaRef.current = getPosition(aMedias ? { settleMs: 4000 } : undefined)
+      .then(pos => { posRef.current = pos; setGpsLeido({ status: 'ok', ...pos }) })
+      .catch(err => { if (!aMedias) setGpsLeido({ status: err.code === 1 ? 'denied' : 'error' }) })
   }
   useEffect(() => { if (!corrige) ubicar() }, [corrige])
   useEffect(() => () => { if (urlRef.current) URL.revokeObjectURL(urlRef.current) }, [])
@@ -111,6 +117,8 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
     const file = await pickPhoto()
     if (!file) return
     llegadaRef.current ||= new Date().toISOString()
+    // La hoja pudo abrirse lejos: la ubicación que cuenta es la de la puerta
+    ubicar({ aMedias: gps.status === 'ok' })
     const blob = await compressImage(file)
     if (urlRef.current) URL.revokeObjectURL(urlRef.current)
     urlRef.current = URL.createObjectURL(blob)
@@ -119,6 +127,13 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
 
   function elegir(id) {
     setOutcome(id)
+    // Al corregir una nota o un teléfono, la fecha ya acordada se respeta
+    if (corrige && id === lugar.outcome && lugar.next_at) {
+      const antes = new Date(lugar.next_at)
+      setFecha(localDateStr(antes))
+      if (id === 'cita') setHora(antes.toTimeString().slice(0, 5))
+      return
+    }
     setFecha(DIAS[id] != null ? localDateStr(addDays(DIAS[id])) : '')
     setTimeout(() => detalleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
   }
@@ -140,10 +155,12 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   async function guardar() {
     if (!listo) return
     setEnviando(true); setError('')
+    if (!corrige && lecturaRef.current) await conLimite(lecturaRef.current, 3000).catch(() => {})
+    const aqui = posRef.current || here
     const payload = {
       stop_id:     lugar.id || null,
-      prospect_id: lugar.id ? null : lugar.prospect_id || null,
-      business_id: lugar.id ? null : lugar.business_id || null,
+      prospect_id: lugar.prospect_id || null,
+      business_id: lugar.business_id || null,
       nombre:      lugar.nombre,
       negocio_id:  negocioId,
       visit_id:    visitId,
@@ -155,9 +172,9 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
       time:        outcome === 'cita' ? hora : null,
       contact:     pideDatos ? contacto.trim() || null : null,
       phone:       pideDatos ? telefono.trim() || null : null,
-      lat:         here?.lat ?? null,
-      lng:         here?.lng ?? null,
-      accuracy_m:  here?.accuracy ?? null,
+      lat:         aqui?.lat ?? null,
+      lng:         aqui?.lng ?? null,
+      accuracy_m:  aqui?.accuracy ?? null,
       arrived_at:  llegadaRef.current,
       created_at:  new Date().toISOString(),
     }
@@ -165,19 +182,23 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
 
     let res
     try {
-      if (!isSupabaseConfigured || !(await haySenal())) throw new Error('sin señal')
-      res = { offline: false, ...(await conLimite(sendVisita(envio), 20000)) }
+      // Si la visita original sigue en el teléfono, la corrección se forma detrás de ella
+      const enFila = getQueue().some(i => i.type === 'PARADA' && i.payload.payload.visit_id === visitId)
+      if (enFila || !isSupabaseConfigured || !(await haySenal())) throw new Error('sin señal')
+      res = { offline: false, ...(await conLimite(sendVisita(envio), 10000)) }
     } catch (e) {
       if (!esFallaDeRed(e)) {
         setError(e.message || 'No se pudo guardar')
         setEnviando(false)
         return
       }
-      await queueVisita(envio)
+      try { await queueVisita(envio) }
+      catch (grave) { setError(grave.message); setEnviando(false); return }
+      const d = aqui && lugar.lat != null ? distanceM(aqui, { lat: Number(lugar.lat), lng: Number(lugar.lng) }) : null
       res = {
-        offline: true, distance_m: dist,
-        verification: !here ? 'no_gps' : dist == null ? 'no_reference'
-          : dist > NEAR_M + (here.accuracy || 0) ? 'far' : 'verified',
+        offline: true, distance_m: d,
+        verification: !aqui ? 'no_gps' : d == null ? 'no_reference'
+          : d > NEAR_M + (aqui.accuracy || 0) ? 'far' : 'verified',
       }
     }
     onRegistrada?.(res.stop_id || lugar.id || null, {
@@ -209,7 +230,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
           {siguiente ? `Siguiente: ${siguiente.nombre}` : 'Continuar'}
         </Button>
       }>
-        <ResultView result={result} isVisit prospect={{ name: lugar.nombre }} />
+        <ResultView result={corrige ? { offline: result.offline, titulo: 'Corrección guardada' } : result} isVisit={!corrige} prospect={{ name: lugar.nombre }} />
         <div style={{ textAlign: 'center', fontSize: 16, marginTop: 6 }}>
           {texto}
           {r.etapa && <><br /><span style={{ color: 'var(--fg-secondary)' }}>En tu embudo: {r.etapa}</span></>}
@@ -274,7 +295,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
               </>
             )}
             <Button block variant="soft" icon="rotate-clockwise" onClick={onOtraVisita}>Regresé: registrar otra visita</Button>
-            <Button block variant="soft" icon="pencil" onClick={() => setEditando(true)}>Me equivoqué, corregir</Button>
+            <Button block variant="soft" icon="pencil" onClick={() => { setEditando(true); if (lugar.outcome) elegir(lugar.outcome) }}>Me equivoqué, corregir</Button>
           </div>
         </>
       ) : (

@@ -6,9 +6,9 @@ import { telefono10 } from './siguiente'
 
 // `q` es siempre una cotización con la forma que da useQuoteHistory.
 
-const pesos = n => '$' + Number(n || 0).toLocaleString('es-MX')
+const pesos = n => '$' + Number(n || 0).toLocaleString('es-MX', { maximumFractionDigits: 2 })
 
-async function logo() {
+export async function logo() {
   try {
     const r = await fetch(window.location.origin + '/kiuvo-logo.png')
     if (!r.ok) return null
@@ -34,7 +34,7 @@ export async function generarPDF(q) {
   })
   return pdf(
     <QuotePDFDoc
-      quoteId={q.id} prospectName={q.prospectName} contactName={q.contacto} sellerName={q.sellerName}
+      quoteId={q.id} quoteNumber={q.quoteNumber} prospectName={q.prospectName} contactName={q.contacto} sellerName={q.sellerName}
       items={items} date={q.createdAt ? new Date(q.createdAt) : new Date()}
       conIva={q.conIva ?? true} paymentTerms={q.pago} logoUrl={await logo()}
     />

@@ -9,6 +9,7 @@ import { localDateStr, addDays, dayStartISO } from '../lib/dates'
 export function useTasks(sellerId) {
   const [tasks,   setTasks]   = useState([])
   const [loading, setLoading] = useState(true)
+  const [sinSenal, setSinSenal] = useState(false)
 
   const load = useCallback(async () => {
     if (!sellerId || !supabase) { setLoading(false); return }
@@ -20,8 +21,9 @@ export function useTasks(sellerId) {
       .or(`done_at.is.null,done_at.gte.${dayStartISO()}`)
       .order('due_date', { ascending: true })
       .order('created_at', { ascending: true })
-    if (error) console.warn('[useTasks]', error.message)
-    setTasks(data ?? [])
+    // Sin señal se queda lo que ya se veía
+    if (!error) setTasks(data)
+    setSinSenal(!!error)
     setLoading(false)
   }, [sellerId])
 
@@ -55,5 +57,5 @@ export function useTasks(sellerId) {
     if (error) load()
   }, [load])
 
-  return { tasks, loading, reload: load, toggle, add, remove }
+  return { tasks, loading, sinSenal, reload: load, toggle, add, remove }
 }

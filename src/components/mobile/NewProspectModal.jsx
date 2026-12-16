@@ -2,10 +2,10 @@ import React, { useState } from 'react'
 import Icon from '../shared/Icon'
 import { Sheet, Button, Chip, Label } from '../ui'
 import { compressImage } from '../../lib/photo'
-import { supabase, isSupabaseConfigured } from '../../lib/supabase'
+import { isSupabaseConfigured } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import { rules } from '../../lib/validation'
-import { enqueue } from '../../lib/offlineQueue'
+import { sendProspecto, queueProspecto, esFallaDeRed, haySenal, conLimite } from '../../lib/checkin'
 import useOnlineStatus from '../../hooks/useOnlineStatus'
 
 const EMPLOYEE_RANGES = ['1–10', '11–50', '51–200', '201–500', '500+']
@@ -261,6 +261,7 @@ export default function NewProspectModal({ onClose, onCreated }) {
   const [loading, setLoading]     = useState(false)
   const [serverError, setServerError] = useState('')
   const [savedOffline, setSavedOffline] = useState(false)
+  const [prospectoId] = useState(() => crypto.randomUUID())
 
   const set = key => e => {
     setForm(f => ({ ...f, [key]: e.target.value }))
@@ -298,6 +299,7 @@ export default function NewProspectModal({ onClose, onCreated }) {
     if (form.notes.trim())       notesParts.push(form.notes.trim())
 
     const payload = {
+      id:        prospectoId,
       name:      form.businessName.trim() || form.clientName.trim() || 'Sin nombre',
       company:   form.businessName.trim() || form.clientName.trim() || 'Sin nombre',
       phone:     form.phone.trim() || null,
@@ -312,49 +314,24 @@ export default function NewProspectModal({ onClose, onCreated }) {
       value:     0,
     }
 
-    // ── Sin conexión o sin Supabase configurado: guardar en cola local ───────
-    if (!isOnline || !isSupabaseConfigured) {
-      enqueue({ type: 'INSERT_PROSPECT', table: 'prospects', payload })
-      setLoading(false)
-      setSavedOffline(true)
-      setStep('success')
-      setTimeout(onClose, 2200)
-      return
-    }
-
-    // ── Online + Supabase configurado: enviar ─────────────────────────────
     try {
-      const { data, error } = await supabase.from('prospects').insert(payload).select().single()
-
-      if (error) throw error
-
-      supabase.from('activities').insert({
-        prospect_id: data.id, seller_id: user.id, kind: 'new',
-      }).then(() => {})
-
-      // En su propio try: si la foto falla, el prospecto ya existe y no debe re-encolarse
-      if (photoFile) try {
-        const compressed = await compressImage(photoFile)
-        const path = `${data.id}/${Date.now()}.jpg`
-        const { error: upErr } = await supabase.storage
-          .from('prospect-images')
-          .upload(path, compressed, { contentType: 'image/jpeg', upsert: false })
-        if (!upErr) {
-          const { data: { publicUrl } } = supabase.storage.from('prospect-images').getPublicUrl(path)
-          const { error: rowErr } = await supabase.from('prospect_images').insert({ prospect_id: data.id, url: publicUrl, path })
-          setPhotoSaved(!rowErr)
-        }
-      } catch { /* el prospecto queda sin foto */ }
-
-      onCreated?.(data)
+      const foto = photoFile ? await compressImage(photoFile).catch(() => null) : null
+      const envio = { prospecto: payload, foto }
+      let enTelefono = false
+      try {
+        if (!isOnline || !isSupabaseConfigured || !(await haySenal())) throw new Error('sin señal')
+        setPhotoSaved(await conLimite(sendProspecto(envio), 12000))
+      } catch (err) {
+        if (!esFallaDeRed(err)) throw err
+        await queueProspecto(envio)
+        enTelefono = true
+      }
+      setSavedOffline(enTelefono)
+      if (!enTelefono) onCreated?.(payload)
       setStep('success')
-      setTimeout(onClose, 1800)
-    } catch {
-      // Red falló o error de BD — encolar como fallback
-      enqueue({ type: 'INSERT_PROSPECT', table: 'prospects', payload })
-      setSavedOffline(true)
-      setStep('success')
-      setTimeout(onClose, 2200)
+      setTimeout(onClose, enTelefono ? 2200 : 1800)
+    } catch (err) {
+      setServerError(`No se pudo guardar: ${err.message}`)
     } finally {
       setLoading(false)
     }

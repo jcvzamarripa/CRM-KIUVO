@@ -3,10 +3,11 @@ import Icon from '../shared/Icon'
 import { Sheet, Button, Chip, Pill, Label, Card } from '../ui'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
+import { useToast } from '../../contexts/ToastContext'
 import useOnlineStatus from '../../hooks/useOnlineStatus'
 import { getPosition, distanceM, fmtDistance } from '../../lib/geo'
 import { pickPhoto, compressImage } from '../../lib/photo'
-import { sendCheckIn, queueCheckIn } from '../../lib/checkin'
+import { sendCheckIn, queueCheckIn, esFallaDeRed, haySenal, conLimite } from '../../lib/checkin'
 import { localDateStr, addDays } from '../../lib/dates'
 
 const PROSPECTS_CACHE_KEY = 'kiuvo_prospects_cache'
@@ -50,6 +51,7 @@ function readCache() {
 export default function CheckInModal({ onClose, onSaved, initialProspect = null, initialType = 'call' }) {
   const { user } = useAuth()
   const isOnline = useOnlineStatus()
+  const { addToast } = useToast()
 
   const [type,       setType]       = useState(initialType)
   const [prospects,  setProspects]  = useState(initialProspect ? [initialProspect] : [])
@@ -204,11 +206,18 @@ export default function CheckInModal({ onClose, onSaved, initialProspect = null,
       : selected.dist > NEAR_M + (here.accuracy || 0) ? 'far' : 'verified'
 
     try {
-      if (!isOnline || !isSupabaseConfigured) throw new Error('offline')
-      const server = await sendCheckIn({ visit, task, photoBlob })
+      if (!isOnline || !isSupabaseConfigured || !(await haySenal())) throw new Error('sin señal')
+      const server = await conLimite(sendCheckIn({ visit, task, photoBlob }), 10000)
       setResult({ offline: false, verification: server?.verification ?? localVerdict, distance_m: server?.distance_m ?? selected.dist })
-    } catch {
-      await queueCheckIn({ visit, task, photoBlob })
+    } catch (e) {
+      try {
+        if (!esFallaDeRed(e)) throw e
+        await queueCheckIn({ visit, task, photoBlob })
+      } catch (grave) {
+        addToast({ message: `No se pudo guardar: ${grave.message}`, kind: 'error' })
+        setSubmitting(false)
+        return
+      }
       setResult({ offline: true, verification: localVerdict, distance_m: selected.dist })
     }
     setSubmitting(false)
@@ -447,7 +456,7 @@ const VERDICT = {
 export function ResultView({ result, isVisit, prospect, task }) {
   const v = isVisit
     ? (VERDICT[result.verification] || VERDICT.verified)
-    : { tone: 'accent', icon: 'check', title: 'Actividad registrada' }
+    : { tone: 'accent', icon: 'check', title: result.titulo || 'Actividad registrada' }
   const warn = v.tone === 'warn'
   return (
     <div style={{ padding: '12px 0 8px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, textAlign: 'center' }}>

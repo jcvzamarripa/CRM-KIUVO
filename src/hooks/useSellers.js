@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
+import { monthStartISO } from '../lib/dates'
 
 // Paleta de colores para asignar automáticamente
 const COLORS = ['#185FA5', '#378ADD', '#D85A30', '#1D9E75', '#EF9F27', '#9B59B6', '#E74C3C', '#2ECC71']
@@ -41,8 +42,8 @@ export function useSellers() {
     // Excluir perfiles con role explícitamente 'admin'
     const sellerProfiles = profiles.filter(p => !p.role || p.role !== 'admin')
 
-    // Ventana de 30 días corridos (no mes calendario) para no perder cierres de fin de mes anterior
-    const monthStart = new Date(Date.now() - 30 * 86400000)
+    // Mes calendario, igual que la meta que ve el vendedor
+    const monthStart = new Date(monthStartISO())
 
     // Cotizaciones aprobadas (reemplaza tabla sales)
     const [
@@ -55,10 +56,12 @@ export function useSellers() {
         .from('quotes')
         .select('seller_id, total, approved_at')
         .eq('status', 'approved'),
-      supabase
+      // Se cuentan en la base: traer las filas se corta en 1000
+      Promise.all(sellerProfiles.map(p => supabase
         .from('prospects')
-        .select('owner_id')
-        .is('archived_at', null),
+        .select('id', { count: 'exact', head: true })
+        .eq('owner_id', p.id).is('archived_at', null)
+        .then(({ count }) => [p.id, count || 0]))).then(data => ({ data })),
       supabase
         .from('visits')
         .select('seller_id, created_at')
@@ -72,10 +75,7 @@ export function useSellers() {
     ])
 
     // Mapa: prospectos por vendedor
-    const prospectMap = {}
-    ;(prospectCounts || []).forEach(p => {
-      prospectMap[p.owner_id] = (prospectMap[p.owner_id] || 0) + 1
-    })
+    const prospectMap = Object.fromEntries(prospectCounts)
 
     // Mapa: ganado total y del mes actual
     const wonMap     = {}

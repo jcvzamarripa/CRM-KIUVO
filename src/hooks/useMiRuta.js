@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { getQueue } from '../lib/offlineQueue'
@@ -40,7 +40,9 @@ export function useMiRuta() {
   const { user } = useAuth()
   const userId = user?.id
   const [rutas,    setRutas]    = useState([])
-  const [rutaId,   setRutaId]   = useState(null)
+  const [rutaId,   ponerRuta]   = useState(null)
+  const escogida = useRef(null)     // la que el vendedor abrió a mano
+  const setRutaId = useCallback(id => { escogida.current = id; ponerRuta(id) }, [])
   const [paradas,  setParadas]  = useState([])
   const [loading,  setLoading]  = useState(true)
   const [error,    setError]    = useState(null)
@@ -54,7 +56,12 @@ export function useMiRuta() {
       lista.find(r => r.fecha === d && r.status !== 'terminada') ||
       lista.find(r => r.status !== 'terminada') ||
       lista[0]
-    setRutaId(prev => (lista.some(r => r.id === prev) ? prev : elegida?.id || null))
+    // Se queda en la que está solo si es la de hoy o la abrió a mano: con el
+    // teléfono abierto desde ayer, en la mañana debe cambiar sola.
+    ponerRuta(prev => {
+      const actual = lista.find(r => r.id === prev)
+      return actual && (actual.fecha === d || actual.id === escogida.current) ? prev : elegida?.id || null
+    })
   }, [])
 
   const cargarRutas = useCallback(async () => {
@@ -73,8 +80,11 @@ export function useMiRuta() {
     const guardadas = leerCache(userId).rutas
     if (err && !guardadas.length) { setError(err.message); setLoading(false); return }
 
-    const lista = err ? guardadas : data || []
-    if (!err) {
+    // Una sesión vencida contesta "sin rutas" en vez de error: no borrar la guardada
+    const vacia = !err && !data?.length && guardadas.length > 0
+    const sinSesion = vacia && !(await supabase.auth.getSession()).data.session
+    const lista = err || sinSesion ? guardadas : data || []
+    if (!err && !sinSesion) {
       // Se olvidan las rutas que ya no le tocan
       const vigentes = new Set(lista.map(r => r.id))
       guardarCache(userId, b => ({
@@ -128,12 +138,14 @@ export function useMiRuta() {
     if (!stopId) return
     const aplicar = lista => lista.map(p => (p.id === stopId ? { ...p, ...cambios } : p))
     setParadas(aplicar)
+    setRutas(lista => lista.map(r => (r.id === rutaId && cambios.status === 'hecha'
+      && paradas.some(p => p.id === stopId && p.status !== 'hecha') ? { ...r, hechas: Number(r.hechas) + 1 } : r)))
     // Un cerrado abre (o alarga) la ruta de la tarde o la noche
     if (cambios.outcome === 'cerrado') cargarRutas()
     guardarCache(userId, b => ({
       paradas: { ...b.paradas, [rutaId]: aplicar(b.paradas[rutaId] || []) },
     }))
-  }, [rutaId, userId, cargarRutas])
+  }, [rutaId, userId, cargarRutas, paradas])
 
   const ruta = rutas.find(r => r.id === rutaId) || null
 

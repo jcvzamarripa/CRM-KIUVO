@@ -8,6 +8,7 @@ import { useToast } from '../../contexts/ToastContext'
 import { useStages } from '../../contexts/StagesContext'
 import { downloadStoredPDF } from '../../hooks/useQuoteHistory'
 import { saveFile } from '../../lib/saveFile'
+import { compressImage } from '../../lib/photo'
 import { siguientePaso, porFecha, telefono10 } from '../../lib/siguiente'
 import { getQueueCount } from '../../lib/offlineQueue'
 // PDF: importación dinámica para no bloquear la carga inicial del seller
@@ -28,7 +29,7 @@ function fmtLast(ts) {
   return `Hace ${Math.floor(diff / 30)} mes${Math.floor(diff / 30) > 1 ? 'es' : ''}`
 }
 
-function normalize(row, visitCounts = {}) {
+function normalize(row) {
   // Calcular días reales en la etapa actual desde stage_entered_at (columna nueva)
   // Si no existe aún (antes de correr la migración), cae a days_in_stage como fallback
   const enteredAt = row.stage_entered_at ? new Date(row.stage_entered_at) : null
@@ -39,7 +40,6 @@ function normalize(row, visitCounts = {}) {
   return {
     ...row,
     stage: row.stage_id,
-    visits: visitCounts[row.id] ?? 0,
     days,
     last: fmtLast(row.last_contact_at),
     notes: row.notes || '',
@@ -48,9 +48,16 @@ function normalize(row, visitCounts = {}) {
   }
 }
 
-const QUOTE_STATUS_LABEL = { sent: 'Propuesta', approved: 'Cotización final', rejected: 'Rechazada', draft: 'Borrador' }
+const QUOTE_STATUS_LABEL = { sent: 'Propuesta', approved: 'Vendida', rejected: 'Rechazada', draft: 'Borrador' }
 const QUOTE_STATUS_TONE  = { sent: 'sky', approved: 'success', rejected: 'coral' }
 const EMBUDO_CACHE = 'kiuvo_mi_embudo'
+/** La última copia del embudo, para trabajar sin señal. */
+export function embudoGuardado(userId) {
+  try {
+    const c = JSON.parse(localStorage.getItem(EMBUDO_CACHE))
+    return c?.userId === userId ? c : null
+  } catch { return null }
+}
 
 const ellipsis = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
 
@@ -159,8 +166,8 @@ function AddProspectModal({ stage, onClose, onSave }) {
 }
 
 // ─── ActionSheet ──────────────────────────────────────────────────────────────
-function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, onUpdateProspect, onNewProposal, onCheckIn, isAdmin }) {
-  const { user } = useAuth()
+function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, onUpdateProspect, onNewProposal, onVendido, onCambio, onCheckIn, isAdmin }) {
+  const { user, profile } = useAuth()
   const { addToast } = useToast()
   const { stages: allStages } = useStages()
   const [confirming,       setConfirming]       = useState(false)
@@ -204,6 +211,7 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
           pago: q.payment_method || '',
           status:      q.status || 'draft',
           total:       q.total  || 0,
+          createdAt:   q.created_at,
           dateStr:     new Date(q.created_at).toLocaleDateString('es-MX'),
         })))
         setLoadingQuotes(false)
@@ -211,8 +219,12 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
   }, [prospect.id])
 
   async function handleQuoteStatus(quoteId, newStatus) {
+    const q = quotes.find(x => x.id === quoteId)
+    if (!window.confirm(newStatus === 'approved'
+      ? `¿${prospect.name} compró esta cotización de ${fmt(q?.total)}?`
+      : '¿Marcar esta cotización como rechazada?')) return
     // Optimistic update — cambia el estado en UI de inmediato
-    const prevStatus = quotes.find(q => q.id === quoteId)?.status
+    const prevStatus = q?.status
     setQuotes(qs => qs.map(q => q.id === quoteId ? { ...q, status: newStatus } : q))
     setUpdatingQuote(quoteId)
     try {
@@ -226,6 +238,9 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
         console.error('[handleQuoteStatus]', error.code, error.message, error.details)
         setQuotes(qs => qs.map(q => q.id === quoteId ? { ...q, status: prevStatus } : q))
         addToast({ message: `No se pudo actualizar: ${error.message}`, kind: 'error' })
+      } else {
+        if (newStatus === 'approved') addToast({ message: `¡Venta cerrada con ${prospect.name}!`, kind: 'success' })
+        onCambio?.()
       }
     } catch (err) {
       console.error('[handleQuoteStatus] catch', err)
@@ -239,49 +254,9 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
   async function handleDownloadQuote(q) {
     setDownloadingQuote(q.shortId)
     try {
-      const { data: items } = await supabase
-        .from('quote_items')
-        .select('product_name, sku, unit, quantity, unit_price, discount_pct')
-        .eq('quote_id', q.id)
-      const pdfItems = (items || []).map((item, idx) => {
-        const rawDisc = item.discount_pct ?? 0
-        const isSpecialPrice = rawDisc === -1
-        const discountPct = isSpecialPrice ? 0 : rawDisc
-        const listPrice = discountPct > 0
-          ? item.unit_price / (1 - discountPct / 100)
-          : item.unit_price
-        return {
-          id: idx, name: item.product_name, sku: item.sku || '',
-          unit: item.unit || 'u.', qty: item.quantity,
-          price: listPrice, discountPct, isSpecialPrice,
-        }
-      })
-      let logoDataUrl = null
-      try {
-        const r = await fetch(window.location.origin + '/kiuvo-logo.png')
-        if (r.ok) {
-          const bytes = new Uint8Array(await r.arrayBuffer())
-          let bin = ''; bytes.forEach(b => { bin += String.fromCharCode(b) })
-          logoDataUrl = `data:image/png;base64,${btoa(bin)}`
-        }
-      } catch (_) {}
-      const [{ pdf }, { QuotePDFDoc }] = await Promise.all([
-        import('@react-pdf/renderer'),
-        import('../../lib/quotePDF'),
-      ])
-      const blob = await pdf(
-        <QuotePDFDoc
-          quoteId={q.id}
-          prospectName={prospect.name}
-          items={pdfItems}
-          date={q.dateStr ? new Date(q.dateStr.split('/').reverse().join('-')) : new Date()}
-          conIva={q.conIva}
-          paymentTerms={q.pago}
-          logoUrl={logoDataUrl}
-        />
-      ).toBlob()
-      const safe = (prospect.name || 'cotizacion').replace(/[/\\:*?"<>|]/g, '').trim()
-      await saveFile(blob, q.quoteNumber ? `${safe} - ${q.quoteNumber}.pdf` : `${safe} - ${q.shortId}.pdf`)
+      const { generarPDF, nombrePDF } = await import('../../lib/enviarCotizacion')
+      const cot = { ...q, prospectName: prospect.name, contacto: prospect.contact, sellerName: profile?.full_name }
+      await saveFile(await generarPDF(cot), nombrePDF(cot))
     } catch (err) {
       console.error('[handleDownloadQuote]', err)
       addToast({ message: 'No se pudo generar el PDF.', kind: 'error' })
@@ -303,9 +278,9 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
 
   async function saveNotes() {
     setSavingNotes(true)
-    await onSaveNotes(prospect.id, localNotes)
+    const ok = await onSaveNotes(prospect.id, localNotes)
     setSavingNotes(false)
-    setNotesDirty(false)
+    setNotesDirty(!ok)
   }
 
   async function handleSaveEdit() {
@@ -330,21 +305,23 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
     const file = e.target.files?.[0]
     if (!file || !isSupabaseConfigured) return
     setUploading(true)
-    const ext  = file.name.split('.').pop() || 'jpg'
-    const path = `${prospect.id}/${Date.now()}.${ext}`
-    const { error: upErr } = await supabase.storage
-      .from('prospect-images')
-      .upload(path, file, { upsert: false })
-    if (upErr) { setUploading(false); return }
-    const { data: { publicUrl } } = supabase.storage
-      .from('prospect-images')
-      .getPublicUrl(path)
-    const { data: row } = await supabase
-      .from('prospect_images')
-      .insert({ prospect_id: prospect.id, url: publicUrl, path })
-      .select('id, url, path, created_at')
-      .single()
-    if (row) setImages(prev => [row, ...prev])
+    try {
+      const path = `${prospect.id}/${Date.now()}.jpg`
+      const { error: upErr } = await supabase.storage
+        .from('prospect-images')
+        .upload(path, await compressImage(file), { contentType: 'image/jpeg', upsert: false })
+      if (upErr) throw upErr
+      const { data: { publicUrl } } = supabase.storage.from('prospect-images').getPublicUrl(path)
+      const { data: row, error } = await supabase
+        .from('prospect_images')
+        .insert({ prospect_id: prospect.id, url: publicUrl, path })
+        .select('id, url, path, created_at')
+        .single()
+      if (error) throw error
+      setImages(prev => [row, ...prev])
+    } catch {
+      addToast({ message: 'No se subió la foto. Revisa tu señal e intenta otra vez.', kind: 'error' })
+    }
     setUploading(false)
     if (fileInputRef.current)   fileInputRef.current.value   = ''
     if (cameraInputRef.current) cameraInputRef.current.value = ''
@@ -453,7 +430,7 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
                         Rechazar
                       </Button>
                       <Button icon="check" loading={isUpdating} onClick={() => handleQuoteStatus(q.id, 'approved')} style={{ flex: 1 }}>
-                        Aceptar
+                        Ya compró
                       </Button>
                     </div>
                   )}
@@ -465,7 +442,7 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
                       background: 'var(--success-bg)', color: 'var(--success-fg)', fontSize: 14, fontWeight: 500,
                     }}>
                       <Icon name="circle-check" size={18} />
-                      Cotización final — usada para producción
+                      Vendida
                     </div>
                   )}
                 </Card>
@@ -584,7 +561,7 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
       <Label>Mover a etapa</Label>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 24 }}>
         {allStages.filter(s => s.id !== prospect.stage_id && s.id !== 'repositorio').map(s => (
-          <Chip key={s.id} tall onClick={() => { onMoveStage(prospect.id, s.id); onClose() }} style={{ fontSize: 16 }}>
+          <Chip key={s.id} tall onClick={() => { onClose(); if (s.id === 'cierre') onVendido(prospect); else onMoveStage(prospect.id, s.id) }} style={{ fontSize: 16 }}>
             <StageDot color={s.color} />
             {s.label}
           </Chip>
@@ -868,15 +845,11 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
   // ── Load ──────────────────────────────────────────────────────────
   const loadProspects = useCallback(async () => {
     setLoadError(false)
-    let copia = null
-    try {
-      const c = JSON.parse(localStorage.getItem(EMBUDO_CACHE))
-      if (c?.userId === user.id) copia = c
-    } catch { /* sin copia guardada */ }
+    const copia = embudoGuardado(user.id)
     if (copia) { setProspects(copia.prospects); setQuotes(copia.quotes); setLoading(false) }
     else setLoading(true)
 
-    const [{ data: rows, error: pErr }, { data: visits }, { data: quotes }] = await Promise.all([
+    const [{ data: rows, error: pErr }, { data: quotes, error: qErr }] = await Promise.all([
       supabase
         .from('prospects')
         .select('id, name, company, phone, email, contact, stage_id, value, health, days_in_stage, stage_entered_at, last_contact_at, notes, address, lat, lng, business_id, next_action, next_at')
@@ -884,17 +857,13 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
         .is('archived_at', null)
         .order('updated_at', { ascending: false }),
       supabase
-        .from('visits')
-        .select('prospect_id')
-        .eq('seller_id', user.id),
-      supabase
         .from('quotes')
         .select('id, prospect_id, total, status, notes, created_at, pdf_path, quote_number, prospect:prospects(name, archived_at)')
         .eq('seller_id', user.id)
         .order('created_at', { ascending: false }),
     ])
 
-    if (pErr) {
+    if (pErr || qErr) {
       if (copia) return
       setLoadError(true)
       setLoading(false)
@@ -904,9 +873,6 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
 
     // Las cotizaciones de prospectos archivados siguen en "Mis cotizaciones"
     const vigentes = (quotes ?? []).filter(q => !q.prospect?.archived_at)
-
-    const counts = {}
-    visits?.forEach(v => { counts[v.prospect_id] = (counts[v.prospect_id] ?? 0) + 1 })
 
     // Tomar el total de la cotización más reciente por prospecto
     const quoteValue = {}
@@ -930,7 +896,7 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
     })))
 
     setProspects((rows ?? []).map(r => {
-      const normalized = normalize(r, counts)
+      const normalized = normalize(r)
       // Si hay cotización, usar ese total; si no, usar el valor estimado del prospecto
       if (quoteValue[r.id]) normalized.value = quoteValue[r.id]
       return normalized
@@ -964,23 +930,11 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
           )
         } else if (eventType === 'UPDATE') {
           setProspects(prev => prev.map(p =>
-            p.id === row.id ? { ...normalize(row), visits: p.visits } : p
+            p.id === row.id ? { ...normalize(row), value: row.value > 0 ? row.value : p.value } : p
           ))
         } else if (eventType === 'DELETE') {
           setProspects(prev => prev.filter(p => p.id !== oldRow.id))
         }
-      })
-      .on('postgres_changes', {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'visits',
-        filter: `seller_id=eq.${user.id}`,
-      }, ({ new: row }) => {
-        setProspects(prev => prev.map(p =>
-          p.id === row.prospect_id
-            ? { ...p, visits: p.visits + 1, last: 'Hoy' }
-            : p
-        ))
       })
       .subscribe()
 
@@ -1178,7 +1132,7 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
           ? { ...p, stage_id: old.stage_id, stage: old.stage_id, stage_entered_at: old.stage_entered_at, days: old.days }
           : p
       ))
-      addToast({ message: `Error: ${error.message || error.code || JSON.stringify(error)}`, kind: 'warning' })
+      addToast({ message: 'No se pudo mover. Revisa tu señal e intenta otra vez.', kind: 'error' })
     } else {
       supabase.from('activities').insert({
         prospect_id: prospectId, seller_id: user.id, kind: 'stage',
@@ -1211,9 +1165,8 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
       .update({ notes, updated_at: new Date().toISOString() })
       .eq('id', prospectId)
 
-    if (error) {
-      addToast({ message: 'No se pudo guardar la nota. Intenta de nuevo.', kind: 'error' })
-    }
+    if (error) addToast({ message: 'No se pudo guardar la nota. Intenta de nuevo.', kind: 'error' })
+    return !error
   }
 
   // ── Update prospect fields ────────────────────────────────────────
@@ -1239,15 +1192,8 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
   }
 
   // ── New proposal from ActionSheet ────────────────────────────────
-  async function handleVendido(prospect) {
-    const enviada = quotes.find(q => q.prospectId === prospect.id && q.status === 'sent')
-    if (!enviada) { handleNewProposal(prospect, true); return }
-    if (!window.confirm(`¿Cerrar la venta de ${fmt(enviada.total)} con ${prospect.name}?`)) return
-    const { error } = await supabase.from('quotes').update({ status: 'approved' }).eq('id', enviada.id)
-    if (error) { addToast({ message: 'No se pudo cerrar la venta. Intenta de nuevo.', kind: 'error' }); return }
-    addToast({ message: `¡Venta cerrada con ${prospect.name}!`, kind: 'success' })
-    loadProspects()
-  }
+  // La hoja de venta pregunta primero por la cotización que ya se le mandó
+  const handleVendido = prospect => handleNewProposal(prospect, true)
 
   function handleNewProposal(prospect, venta = false) {
     setQuoteProspect({ ...prospect, venta })
@@ -1452,7 +1398,6 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
           <ProductionOrderModal
             prospect={odpProspect}
             onClose={() => setOdpProspect(null)}
-            onCreated={() => setOdpProspect(null)}
           />
         </Suspense>
       )}
@@ -1466,6 +1411,8 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
           onSaveNotes={handleSaveNotes}
           onUpdateProspect={handleUpdateProspect}
           onNewProposal={handleNewProposal}
+          onVendido={handleVendido}
+          onCambio={loadProspects}
           onCheckIn={onCheckIn}
           isAdmin={isAdmin}
         />

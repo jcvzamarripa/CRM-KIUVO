@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react'
 import Icon from '../shared/Icon'
+import Flotante from '../shared/Flotante'
 import { Card, Pill, Button, Chip, Empty, Bone, Segmented, ProgressBar } from '../ui'
 import RegistroVisita from './RegistroVisita'
 import { useMiRuta } from '../../hooks/useMiRuta'
@@ -242,7 +243,14 @@ export default function RouteScreen() {
 
   // A dónde va ahora: la parada abierta si hay una, si no la siguiente
   // pendiente del recorrido.
-  const siguiente = paradas.find(p => p.status !== 'hecha') || null
+  // Sigue desde la última puerta que tocó, no desde el principio de la ruta.
+  const [ultima, setUltima] = useState(0)
+  const pendientes = paradas.filter(p => p.status !== 'hecha')
+  const trasDe = (orden, menos) => {
+    const quedan = pendientes.filter(p => p.id !== menos)
+    return quedan.find(p => p.orden > orden) || quedan[0] || null
+  }
+  const siguiente = trasDe(ultima)
   const destino   = (abierta && paradas.find(p => p.id === abierta.id)) || siguiente
   const aDestino  = metrosEntre(miPos, destino)
 
@@ -435,8 +443,10 @@ export default function RouteScreen() {
       {/* Barra fija: a dónde va ahora y cómo llegar, sin tener que
           buscarlo en la lista. Va encima de la navegación de abajo. */}
       {ruta && siguiente && !abierta && (
+        <Flotante>
         <div style={{
-          position: 'fixed', left: 10, right: 10, bottom: 96, zIndex: 400,
+          position: 'absolute', left: 10, right: 10, zIndex: 9,
+          bottom: 'calc(86px + env(safe-area-inset-bottom, 0px))',
           background: 'var(--surface)', borderRadius: 'var(--r-lg)',
           boxShadow: 'var(--shadow-float)', padding: '10px 12px',
           display: 'flex', alignItems: 'center', gap: 10,
@@ -467,11 +477,12 @@ export default function RouteScreen() {
             </Button>
           )}
         </div>
+        </Flotante>
       )}
 
       {abierta && (() => {
         const parada = paradas.find(p => p.id === abierta.id) || abierta
-        const otra = paradas.find(p => p.status !== 'hecha' && p.id !== parada.id) || null
+        const otra = trasDe(parada.orden, parada.id)
         return (
           <RegistroVisita
             key={parada.id}
@@ -479,7 +490,7 @@ export default function RouteScreen() {
             siguiente={otra}
             onCerrar={() => setAbierta(null)}
             onSiguiente={() => setAbierta(otra)}
-            onRegistrada={aplicarRegistro}
+            onRegistrada={(id, cambios) => { setUltima(parada.orden); aplicarRegistro(id, cambios) }}
           />
         )
       })()}

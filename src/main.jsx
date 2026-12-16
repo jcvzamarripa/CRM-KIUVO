@@ -1,6 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
+import './styles/fonts.css'
 import './styles/tokens.css'
 import './styles/global.css'
 import './styles/ui.css'
@@ -19,10 +20,11 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   const yaHabia = !!navigator.serviceWorker.controller
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!yaHabia) return
-    if (performance.now() < 15000) { window.location.reload(); return }
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) window.location.reload()
-    }, { once: true })
+    // Con una hoja abierta no se recarga: abrir la cámara o WhatsApp también
+    // manda la app al fondo, y se perdería lo capturado.
+    const recargar = () => { if (!document.querySelector('[role=dialog]')) window.location.reload() }
+    if (performance.now() < 15000) recargar()
+    document.addEventListener('visibilitychange', () => { if (document.hidden) recargar() })
   })
 
   window.addEventListener('load', () => {

@@ -61,6 +61,7 @@ export default function SellerQuotesScreen({ onBack }) {
       await saveFile(blob, nombrePDF(q))
     } catch (err) {
       console.error('[handleDownload]', err)
+      setAviso('No se pudo preparar el PDF. Revisa tu señal e intenta otra vez.')
     } finally {
       setDownloading(null)
     }

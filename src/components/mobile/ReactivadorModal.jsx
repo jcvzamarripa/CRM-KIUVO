@@ -3,6 +3,7 @@ import Icon from '../shared/Icon'
 import { Sheet, Card, Pill, Segmented, Empty, Bone } from '../ui'
 import { STAGE_BY_ID } from '../../constants/stages'
 import { supabase } from '../../lib/supabase'
+import { telefono10 } from '../../lib/siguiente'
 import { useAuth } from '../../contexts/AuthContext'
 
 const DISMISSED_KEY = 'kiuvo_reactivador_dismissed'
@@ -120,13 +121,15 @@ function ClientCard({ client, sellerName, onDismiss, onSchedule }) {
       {/* Actions */}
       <div style={{ display: 'flex', gap: 8 }}>
         <button
-          onClick={() => client.phone && window.open(`https://wa.me/52${client.phone.replace(/\D/g,'')}?text=${encodeURIComponent(waMsg)}`, '_blank')}
+          disabled={!telefono10(client.phone)}
+          onClick={() => window.open(`https://wa.me/52${telefono10(client.phone)}?text=${encodeURIComponent(waMsg)}`, '_blank')}
           style={ACTION}>
           <Icon name="brand-whatsapp" size={22} />
           WhatsApp
         </button>
         <button
-          onClick={() => client.phone && (window.location.href = `tel:${client.phone}`)}
+          disabled={!client.phone}
+          onClick={() => { window.location.href = `tel:${client.phone}` }}
           style={ACTION}>
           <Icon name="phone" size={22} />
           Llamar
@@ -180,7 +183,7 @@ export default function ReactivadorModal({ onClose, onSchedule }) {
       .select('id, name, company, phone, stage_id, value, notes, last_contact_at, created_at')
       .eq('owner_id', user.id)
       .is('archived_at', null)
-      .or(`last_contact_at.is.null,last_contact_at.lt.${cutoff}`)
+      .or(`last_contact_at.lt.${cutoff},and(last_contact_at.is.null,created_at.lt.${cutoff})`)
       .order('last_contact_at', { ascending: true, nullsFirst: true })
 
     if (!rows?.length) { setClients([]); setLoading(false); return }
@@ -206,6 +209,8 @@ export default function ReactivadorModal({ onClose, onSchedule }) {
   useEffect(() => { load() }, [load])
 
   function handleDismiss(id) {
+    // Queda en el embudo, no solo en este teléfono
+    supabase.from('prospects').update({ last_contact_at: new Date().toISOString() }).eq('id', id).then(() => {})
     const next = new Set(dismissed)
     next.add(id)
     setDismissed(next)

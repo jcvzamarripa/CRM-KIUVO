@@ -2,9 +2,8 @@ import React, { useState, useMemo, useEffect } from 'react'
 import Icon from '../shared/Icon'
 import { useSellers } from '../../hooks/useSellers'
 import { useActivities } from '../../hooks/useActivities'
-import { useQuoteHistory } from '../../hooks/useQuoteHistory'
-import { useAdminProspects } from '../../hooks/useAdminProspects'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
+import { localDateStr, dayStartISO, addDays } from '../../lib/dates'
 import { saveFile } from '../../lib/saveFile'
 import { STAGES } from '../../constants/stages'
 import { Card, Button, Pill, Avatar, Segmented, Empty, ProgressBar } from '../ui'
@@ -12,7 +11,7 @@ import { Card, Button, Pill, Avatar, Segmented, Empty, ProgressBar } from '../ui
 // ─── Períodos disponibles (calculados dinámicamente) ─────────────────────────
 function buildPeriods() {
   const today  = new Date()
-  const toISO  = d => d.toISOString().slice(0, 10)
+  const toISO  = localDateStr
   const todayS = toISO(today)
   const monday = new Date(today); monday.setDate(today.getDate() - ((today.getDay() + 6) % 7))
   const q90    = new Date(today); q90.setDate(today.getDate() - 90)
@@ -23,17 +22,10 @@ function buildPeriods() {
     { id: 'q90',    label: 'Trimestre',        from: toISO(q90),                to: todayS },
   ]
 }
-const PERIODS = buildPeriods()
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 const fmt    = n  => '$' + Math.round(n).toLocaleString('es-MX')
 const pctFmt = n  => `${n}%`
-const parseAmount = str => {
-  if (!str) return 0
-  const clean = str.replace(/[$,\s]/g, '')
-  if (clean.toLowerCase().endsWith('k')) return (parseFloat(clean) || 0) * 1000
-  return parseFloat(clean) || 0
-}
 
 // ─── Hook: gráficas de tendencias desde Supabase ─────────────────────────────
 const WEEK_DAYS  = ['L','M','X','J','V','S','D']
@@ -55,30 +47,23 @@ function useReportCharts() {
       const mon     = new Date(today)
       mon.setDate(today.getDate() - (dow === 0 ? 6 : dow - 1))
       mon.setHours(0, 0, 0, 0)
-      const weekFrom  = mon.toISOString().slice(0, 10)
-      const yearFrom  = `${year}-01-01`
-      const todayISO  = today.toISOString().slice(0, 10)
 
-      // 1. Ventas esta semana → por día
-      const { data: weekSales } = await supabase
-        .from('sales').select('amount, closed_at')
-        .gte('closed_at', weekFrom).lte('closed_at', todayISO + 'T23:59:59Z')
+      // Ventas = cotizaciones aprobadas, por el día en que se cerraron
+      const { data: ventas } = await supabase
+        .from('quotes').select('total, approved_at').eq('status', 'approved')
+        .gte('approved_at', dayStartISO(new Date(Math.min(mon, new Date(year, 0, 1)))))
 
       const byDay = [0,0,0,0,0,0,0]
-      ;(weekSales || []).forEach(s => {
-        const d = new Date(s.closed_at).getDay()
-        byDay[d === 0 ? 6 : d - 1] += Number(s.amount) || 0
+      ;(ventas || []).filter(s => new Date(s.approved_at) >= mon).forEach(s => {
+        const d = new Date(s.approved_at).getDay()
+        byDay[d === 0 ? 6 : d - 1] += Number(s.total) || 0
       })
       setWeeklyChart(WEEK_DAYS.map((d, i) => ({ d, v: byDay[i] })))
 
       // 2. Ventas este año → por mes
-      const { data: yearSales } = await supabase
-        .from('sales').select('amount, closed_at')
-        .gte('closed_at', yearFrom).lte('closed_at', todayISO + 'T23:59:59Z')
-
       const byMonth = Array(12).fill(0)
-      ;(yearSales || []).forEach(s => {
-        byMonth[new Date(s.closed_at).getMonth()] += Number(s.amount) || 0
+      ;(ventas || []).filter(s => new Date(s.approved_at).getFullYear() === year).forEach(s => {
+        byMonth[new Date(s.approved_at).getMonth()] += Number(s.total) || 0
       })
       const currentMonth = today.getMonth()
       setMonthlyChart(
@@ -86,10 +71,9 @@ function useReportCharts() {
       )
 
       // 3. Prospectos por etapa
-      const { data: prox } = await supabase.from('prospects').select('stage_id').is('archived_at', null)
-      const map = {}
-      STAGES.forEach(s => { map[s.id] = 0 })
-      ;(prox || []).forEach(p => { if (map[p.stage_id] !== undefined) map[p.stage_id]++ })
+      const cuentas = await Promise.all(STAGES.map(s => supabase.from('prospects')
+        .select('id', { count: 'exact', head: true }).eq('stage_id', s.id).is('archived_at', null)))
+      const map = Object.fromEntries(STAGES.map((s, i) => [s.id, cuentas[i].count || 0]))
       setStageData(STAGES.map(s => ({ label: s.label, count: map[s.id], color: s.color })))
 
       setLoading(false)
@@ -101,53 +85,49 @@ function useReportCharts() {
   return { weeklyChart, monthlyChart, stageData, loading }
 }
 
-// ─── Cálculo de estadísticas por vendedor ────────────────────────────────────
-function computeSellerStats(sellers, activities, from, to, allQuotes = [], allProspects = []) {
-  const inPeriod = activities.filter(a => a.date >= from && a.date <= to)
+// ─── Estadísticas por vendedor ────────────────────────────────────────────────
+// Los números se cuentan en la base; la lista de actividades es solo el detalle.
+function useSellerStats(sellers, activities, from, to) {
+  const [cuentas, setCuentas] = useState({})
 
-  // Cotizaciones reales del período por vendedor (tabla quotes)
-  const quotesInPeriod = allQuotes.filter(q => {
-    const d = q.createdAt?.slice(0, 10) || ''
-    return d >= from && d <= to
-  })
+  useEffect(() => {
+    if (!isSupabaseConfigured || !sellers.length) return
+    let vigente = true
+    const desde = dayStartISO(new Date(from + 'T12:00:00'))
+    const hasta = dayStartISO(addDays(1, new Date(to + 'T12:00:00')))
+    const contar = (tabla, duenio, id, filtro = q => q) => filtro(
+      supabase.from(tabla).select('id', { count: 'exact', head: true }).eq(duenio, id)
+        .gte('created_at', desde).lt('created_at', hasta)).then(r => r.count || 0)
+    const montos = (id, campo, filtro = q => q) => filtro(
+      supabase.from('quotes').select('total').eq('seller_id', id).neq('status', 'draft')
+        .gte(campo, desde).lt(campo, hasta)).then(r => (r.data || []).map(q => Number(q.total || 0)))
+    const suma = l => l.reduce((a, b) => a + b, 0)
 
-  // Prospectos nuevos del período por vendedor (tabla prospects)
-  const prospectsInPeriod = allProspects.filter(p => {
-    const d = p.created_at?.slice(0, 10) || ''
-    return d >= from && d <= to
-  })
+    Promise.all(sellers.map(async ({ id }) => {
+      const [visits, calls, msgs, stageAdv, newProsp, cot, ven] = await Promise.all([
+        contar('visits', 'seller_id', id, q => q.eq('kind', 'visit')),
+        contar('visits', 'seller_id', id, q => q.eq('kind', 'call')),
+        contar('visits', 'seller_id', id, q => q.in('kind', ['whatsapp', 'email'])),
+        contar('activities', 'seller_id', id, q => q.eq('kind', 'stage')),
+        contar('prospects', 'owner_id', id),
+        montos(id, 'created_at'),
+        montos(id, 'approved_at', q => q.eq('status', 'approved')),
+      ])
+      return [id, {
+        visits, calls, msgs, stageAdv, newProsp,
+        quotes: cot.length, quotedAmt: suma(cot), wins: ven.length, wonAmt: suma(ven),
+        total: visits + calls + msgs + stageAdv + newProsp + cot.length + ven.length,
+      }]
+    })).then(filas => { if (vigente) setCuentas(Object.fromEntries(filas)) })
+    return () => { vigente = false }
+  }, [sellers, from, to])
 
-  return sellers.map(seller => {
-    const acts = inPeriod.filter(a => a.sellerInit === seller.init)
-    const visits    = acts.filter(a => a.kind === 'visit').length
-    const calls     = acts.filter(a => a.kind === 'call').length
-    const msgs      = acts.filter(a => a.kind === 'whatsapp' || a.kind === 'email').length
-
-    // Cotizaciones: usar datos reales de quotes si visits está vacío
-    const quoteActs    = acts.filter(a => a.kind === 'quote')
-    const quotesFromDB = quotesInPeriod.filter(q => q.sellerInit === seller.init)
-    const quotes    = quoteActs.length > 0 ? quoteActs.length : quotesFromDB.length
-    const quotedAmt = quoteActs.length > 0
-      ? quoteActs.reduce((s, a) => s + parseAmount(a.amount), 0)
-      : quotesFromDB.reduce((s, q) => s + (q.total || 0), 0)
-
-    const winActs      = acts.filter(a => a.kind === 'win')
-    const approvedDB   = quotesInPeriod.filter(q => q.sellerInit === seller.init && q.status === 'approved')
-    const wins         = winActs.length > 0 ? winActs.length : approvedDB.length
-    const wonAmt       = winActs.length > 0
-      ? winActs.reduce((s, a) => s + parseAmount(a.amount), 0)
-      : approvedDB.reduce((s, q) => s + (q.total || 0), 0)
-    const stageAdv  = acts.filter(a => a.kind === 'stage').length
-
-    // Nuevos prospectos: usar datos reales de prospects si visits está vacío
-    const newFromActs = acts.filter(a => a.kind === 'new').length
-    const newFromDB   = prospectsInPeriod.filter(p => p.owner_id === seller.id).length
-    const newProsp    = newFromActs > 0 ? newFromActs : newFromDB
-
-    const total = acts.length + (quoteActs.length === 0 ? quotesFromDB.length : 0) + (newFromActs === 0 ? newFromDB : 0)
-
-    return { ...seller, visits, calls, msgs, quotes, quotedAmt, wins, wonAmt, stageAdv, newProsp, total, acts }
-  })
+  return useMemo(() => sellers.map(s => ({
+    ...s, visits: 0, calls: 0, msgs: 0, stageAdv: 0, newProsp: 0,
+    quotes: 0, quotedAmt: 0, wins: 0, wonAmt: 0, total: 0,
+    ...cuentas[s.id],
+    acts: activities.filter(a => a.sellerInit === s.init && a.date >= from && a.date <= to),
+  })), [sellers, activities, cuentas, from, to])
 }
 
 // ─── Exports ─────────────────────────────────────────────────────────────────
@@ -526,20 +506,16 @@ function EmbudoTab({ stageData = [] }) {
 export default function ReportsView() {
   const { sellers }                              = useSellers()
   const { activities }                           = useActivities({ limit: 500 })
-  const { quotes: allQuotes }                    = useQuoteHistory({ sellerId: null, limit: 1000 })
-  const { prospects: allProspects }              = useAdminProspects()
   const { weeklyChart, monthlyChart, stageData } = useReportCharts()
   const [tab,      setTab]      = useState('sellers')
   const [periodId, setPeriodId] = useState('week')
   const [csvFlash, setCsvFlash] = useState(false)
   const [xlsFlash, setXlsFlash] = useState(false)
 
+  const PERIODS = buildPeriods()
   const period = PERIODS.find(p => p.id === periodId) || PERIODS[0]
 
-  const stats = useMemo(
-    () => computeSellerStats(sellers, activities, period.from, period.to, allQuotes, allProspects),
-    [sellers, activities, period.from, period.to, allQuotes, allProspects]
-  )
+  const stats = useSellerStats(sellers, activities, period.from, period.to)
 
   const totalWon      = sellers.reduce((s, r) => s + (r.won || 0), 0)
   const totalGoal     = sellers.reduce((s, r) => s + (r.goal || 100000), 0)
@@ -564,7 +540,7 @@ export default function ReportsView() {
   const KPIS = [
     { label: 'Total ganado',          value: fmt(totalWon),         sub: 'acumulado histórico', tone: 'ink' },
     { label: 'Meta total del equipo', value: fmt(totalGoal),        sub: 'objetivo mensual' },
-    { label: 'Cumplimiento promedio', value: pctFmt(avgCompliance), sub: 'seguimiento visitas', tone: 'accent' },
+    { label: 'Cumplimiento promedio', value: pctFmt(avgCompliance), sub: 'ventas del mes contra la meta', tone: 'accent' },
     { label: 'Prospectos activos',    value: totalProspects,        sub: 'en pipeline total' },
   ]
 

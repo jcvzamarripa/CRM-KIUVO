@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
+import { localDateStr, dayStartISO, addDays } from '../lib/dates'
 
 /**
  * Returns a sparkline array of daily win amounts for the last `days` days.
@@ -22,18 +23,14 @@ export function useSalesTrend({ days = 14 } = {}) {
       setLoading(true)
 
       // Build date range
-      const to   = new Date()
-      const from = new Date(Date.now() - (days - 1) * 86400000)
-      const fromISO = from.toISOString().slice(0, 10)
-      const toISO   = to.toISOString().slice(0, 10)
+      const from = addDays(1 - days)
 
       // quotes aprobadas — fuente real de cierres (tabla 'sales' no existe)
       const { data, error } = await supabase
         .from('quotes')
         .select('approved_at, total')
         .eq('status', 'approved')
-        .gte('approved_at', fromISO)
-        .lte('approved_at', toISO + 'T23:59:59Z')
+        .gte('approved_at', dayStartISO(from))
 
       if (error || !data) {
         setTrend(zeros)
@@ -44,12 +41,11 @@ export function useSalesTrend({ days = 14 } = {}) {
       // Build ISO-date → total map
       const byDay = {}
       for (let i = 0; i < days; i++) {
-        const d = new Date(from.getTime() + i * 86400000)
-        byDay[d.toISOString().slice(0, 10)] = 0
+        byDay[localDateStr(addDays(i, from))] = 0
       }
 
       for (const s of data) {
-        const d = s.approved_at.slice(0, 10)
+        const d = localDateStr(new Date(s.approved_at))
         if (d in byDay) byDay[d] += Number(s.total) || 0
       }
 

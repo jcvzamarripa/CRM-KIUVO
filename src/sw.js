@@ -7,15 +7,18 @@ const CACHE_NAME = 'kiuvo-v2'
 const SHELL = [
   '/index.html',
   '/manifest.json',
-  '/icon-192.svg',
-  '/icon-512.svg',
+  '/icon-192.png',
 ]
+
+// Sin repetidos: hay navegadores que rechazan la lista completa por uno doble
+const ARCHIVOS = [...new Set([...SHELL, ...MANIFEST.map(({ url }) => url)]
+  .map(u => new URL(u, self.location.origin).pathname))]
 
 // ── Install: precachear shell + TODOS los assets de Vite ─────────────────────
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => cache.addAll([...SHELL, ...MANIFEST.map(({ url }) => url)]))
+      .then(cache => cache.addAll(ARCHIVOS))
       .then(() => self.skipWaiting())
   )
 })

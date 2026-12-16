@@ -2,32 +2,24 @@ import React, { useState, useRef, useEffect, useCallback } from 'react'
 import Icon from '../shared/Icon'
 import { useSellers } from '../../hooks/useSellers'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
+import { dayStartISO, monthStartISO } from '../../lib/dates'
 import { Card, Button, Pill, Avatar, Segmented, Empty, ProgressBar } from '../ui'
 
 const PERIODS = ['Día', 'Semana', 'Mes', 'Trimestre', 'Año']
 
 // ─── Period helpers ───────────────────────────────────────────────────────────
-function getPeriodDates(period) {
-  const today    = new Date()
-  const toISO    = d => d.toISOString().slice(0, 10)
-  const todayISO = toISO(today)
-  if (period === 'Día') return { from: todayISO, to: todayISO }
-  if (period === 'Semana') {
-    const mon = new Date(today)
-    mon.setDate(today.getDate() - ((today.getDay() + 6) % 7))
-    mon.setHours(0, 0, 0, 0)
-    return { from: toISO(mon), to: todayISO }
-  }
-  if (period === 'Trimestre') {
-    const m = today.getMonth()
-    return { from: toISO(new Date(today.getFullYear(), m - (m % 3), 1)), to: todayISO }
-  }
-  if (period === 'Año') {
-    return { from: `${today.getFullYear()}-01-01`, to: todayISO }
-  }
-  // Mes (default)
-  return { from: todayISO.slice(0, 8) + '01', to: todayISO }
+// Desde cuándo cuenta el período, en hora local (en UTC el día cambia a las 6 pm)
+function inicioPeriodo(period) {
+  const hoy = new Date()
+  if (period === 'Día') return dayStartISO()
+  if (period === 'Semana') return dayStartISO(new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - ((hoy.getDay() + 6) % 7)))
+  if (period === 'Trimestre') return dayStartISO(new Date(hoy.getFullYear(), hoy.getMonth() - (hoy.getMonth() % 3), 1))
+  if (period === 'Año') return dayStartISO(new Date(hoy.getFullYear(), 0, 1))
+  return monthStartISO()
 }
+
+// Sin meta guardada, se propone la del mes a la medida del período (26 días hábiles)
+const DIAS_PERIODO = { 'Día': 1, Semana: 6, Mes: 26, Trimestre: 78, 'Año': 312 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const fmt  = n => '$' + n.toLocaleString('es-MX')
@@ -121,9 +113,10 @@ function MetasTab({ sellers = [] }) {
 
     const next = {}
     sellers.forEach(s => {
-      next[s.init] = period === 'Día'
-        ? { ventas: Math.round((s.goal || 100000) / 22), prospectos: 10, visitas: 40 }
-        : { ventas: s.goal || 100000, prospectos: 260, visitas: 1040 }
+      const dias = DIAS_PERIODO[period]
+      next[s.init] = {
+        ventas: Math.round((s.goal || 100000) * dias / 26), prospectos: 10 * dias, visitas: 40 * dias,
+      }
     })
     const { data } = await supabase
       .from('seller_goals')
@@ -151,33 +144,22 @@ function MetasTab({ sellers = [] }) {
   // ── Load actuals for the selected period ──
   const loadActuals = useCallback(async () => {
     if (!isSupabaseConfigured || !sellers.length) return
-    const { from, to } = getPeriodDates(period)
-    const toEnd = to + 'T23:59:59Z'
-    const sellerIds = sellers.map(s => s.id)
+    const desde = inicioPeriodo(period)
+    const count = { count: 'exact', head: true }
 
-    const [{ data: salesData }, { data: prospectsData }, { data: visitsData }] = await Promise.all([
-      supabase.from('quotes').select('seller_id, total')
-        .eq('status', 'approved')
-        .in('seller_id', sellerIds).gte('approved_at', from).lte('approved_at', toEnd),
-      supabase.from('prospects').select('owner_id')
-        .in('owner_id', sellerIds).gte('created_at', from).lte('created_at', toEnd),
-      supabase.from('visits').select('seller_id').eq('kind', 'visit')
-        .in('seller_id', sellerIds).gte('created_at', from).lte('created_at', toEnd),
-    ])
-
-    const ventasMap = {}; const prospectsMap = {}; const visitasMap = {}
-    ;(salesData    || []).forEach(r => { ventasMap[r.seller_id]    = (ventasMap[r.seller_id]    || 0) + Number(r.total || 0) })
-    ;(prospectsData|| []).forEach(r => { prospectsMap[r.owner_id]  = (prospectsMap[r.owner_id]  || 0) + 1 })
-    ;(visitsData   || []).forEach(r => { visitasMap[r.seller_id]   = (visitasMap[r.seller_id]   || 0) + 1 })
-
-    const next = {}
-    sellers.forEach(s => {
-      next[s.id] = {
-        ventas:     ventasMap[s.id]    || 0,
-        prospectos: prospectsMap[s.id] || 0,
-        visitas:    visitasMap[s.id]   || 0,
-      }
-    })
+    const filas = await Promise.all(sellers.map(async s => {
+      const [ventas, prospectos, visitas] = await Promise.all([
+        supabase.from('quotes').select('total').eq('status', 'approved').eq('seller_id', s.id).gte('approved_at', desde),
+        supabase.from('prospects').select('id', count).eq('owner_id', s.id).gte('created_at', desde),
+        supabase.from('visits').select('id', count).eq('kind', 'visit').eq('seller_id', s.id).gte('created_at', desde),
+      ])
+      return [s.id, {
+        ventas:     (ventas.data || []).reduce((n, q) => n + Number(q.total || 0), 0),
+        prospectos: prospectos.count || 0,
+        visitas:    visitas.count || 0,
+      }]
+    }))
+    const next = Object.fromEntries(filas)
     setActuals(next)
   }, [sellers, period])
 
@@ -223,10 +205,12 @@ function MetasTab({ sellers = [] }) {
       }
     }
 
-    // También intentar persistir en seller_goals (puede fallar si la tabla no existe aún)
-    supabase.from('seller_goals')
-      .upsert(rows, { onConflict: 'seller_id,period' })
-      .then(() => {})
+    const { error } = await supabase.from('seller_goals').upsert(rows, { onConflict: 'seller_id,period' })
+    if (error) {
+      setSaving(false)
+      setSaveError('Error al guardar: ' + error.message)
+      return
+    }
 
     setSaving(false)
     setDirty(false)

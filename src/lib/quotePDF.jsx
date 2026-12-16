@@ -78,7 +78,7 @@ const s = StyleSheet.create({
   footerText: { fontSize: 7, color: GRAY },
 })
 
-const fmt     = n => '$' + Number(n).toLocaleString('es-MX', { minimumFractionDigits: 0 })
+const fmt     = n => '$' + Number(n).toLocaleString('es-MX', { minimumFractionDigits: Math.abs(n - Math.round(n)) < 0.005 ? 0 : 2, maximumFractionDigits: 2 })
 const fmtDate = d => {
   const p = n => n.toString().padStart(2, '0')
   return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`
@@ -98,6 +98,7 @@ function pdfEffectivePrice(item) {
 
 export function QuotePDFDoc({
   quoteId,
+  quoteNumber,
   prospectName,
   contactName,
   sellerName,
@@ -116,7 +117,8 @@ export function QuotePDFDoc({
   const ivaAmt = conIva ? subtotal * IVA : 0
   const total  = subtotal + ivaAmt
 
-  const shortId = quoteId ? quoteId.slice(0, 8).toUpperCase() : 'BORRADOR'
+  // El mismo número que ve el vendedor y que lleva el nombre del archivo
+  const shortId = quoteNumber || (quoteId ? quoteId.slice(0, 8).toUpperCase() : 'BORRADOR')
   const dateStr = fmtDate(date ?? new Date())
 
   return (

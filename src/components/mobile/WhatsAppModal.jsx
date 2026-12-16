@@ -1,40 +1,45 @@
 import React, { useState } from 'react'
 import Icon from '../shared/Icon'
 import { Sheet, Button, Chip, Card, Label, SearchInput, Empty } from '../ui'
+import { useAuth } from '../../contexts/AuthContext'
+import { telefono10 } from '../../lib/siguiente'
 import { useAdminProspects } from '../../hooks/useAdminProspects'
 import { STAGE_BY_ID } from '../../constants/stages'
 
-// ── Templates ─────────────────────────────────────────────────────
+// ── Plantillas ────────────────────────────────────────────────────
+// El contacto a veces es el nombre del negocio: entonces se saluda sin nombre
+const hola = p => (p.contact && p.contact !== p.name && p.contact !== p.company ? `Hola ${p.contact}` : 'Hola')
+
 const TEMPLATES = [
   {
     id: 'followup',
     label: 'Seguimiento',
-    build: (p) =>
-      `Hola ${p.contact}, habla Luis de KIUVO 👋\n\n¿Cómo están? Quería hacer seguimiento a nuestra última visita y ver si tienen alguna duda o comentario sobre la propuesta.\n\nQuedo a sus órdenes. 🙌`,
+    build: (p, yo) =>
+      `${hola(p)}, soy ${yo} de KIUVO 👋\n\nGracias por el tiempo que me dio en ${p.name}. ¿Le quedó alguna duda de lo que platicamos?\n\nSi gusta, paso a enseñárselo funcionando. ¿Le queda mejor mañana o pasado?`,
   },
   {
     id: 'quote',
     label: 'Cotización',
-    build: (p) =>
-      `Hola ${p.contact}, buen día.\n\nLe comparto la cotización que acordamos. Si tiene alguna pregunta o ajuste, con gusto la atendemos.\n\nGracias por su tiempo y confianza. 🤝`,
+    build: (p, yo) =>
+      `${hola(p)}, soy ${yo} de KIUVO.\n\n¿Pudo revisar la cotización de ${p.name}? Si quiere ajustar cantidades o productos, la cambio ahorita mismo.\n\n¿La dejamos así o le movemos algo?`,
   },
   {
     id: 'appointment',
     label: 'Cita',
-    build: (p) =>
-      `Hola ${p.contact}, espero que se encuentre muy bien.\n\nMe gustaría agendar una visita para platicarles sobre nuestras soluciones. ¿Tienen disponibilidad esta semana?\n\n¡Quedo pendiente! 📅`,
+    build: (p, yo) =>
+      `${hola(p)}, soy ${yo} de KIUVO.\n\nMe gustaría visitarle en ${p.name} y enseñarle cómo funciona, son 10 minutos. ¿Le queda mejor en la mañana o en la tarde?`,
   },
   {
     id: 'intro',
     label: 'Presentación',
-    build: (p) =>
-      `Hola ${p.contact}, mi nombre es Luis y soy representante de KIUVO.\n\nNos especializamos en soluciones hidráulicas y me gustaría presentarles brevemente lo que podemos ofrecerles.\n\n¿Tendría unos minutos esta semana? 🙏`,
+    build: (p, yo) =>
+      `${hola(p)}, soy ${yo} de KIUVO 👋\n\nAyudamos a negocios como ${p.name} a conseguir más reseñas en Google, a que sus clientes regresen y a compartir sus datos con solo acercar el celular.\n\n¿Puedo pasar a enseñárselo? ¿Mañana o pasado?`,
   },
   {
     id: 'close',
     label: 'Cierre',
-    build: (p) =>
-      `Hola ${p.contact}, ¿cómo están?\n\nSolo quería confirmar si ya tomaron una decisión respecto a nuestra propuesta. Estamos listos para avanzar en cuanto den el visto bueno. 🚀`,
+    build: (p, yo) =>
+      `${hola(p)}, soy ${yo} de KIUVO.\n\nTengo lista su propuesta para ${p.name}, solo falta su visto bueno para empezar.\n\n¿Paga en efectivo o prefiere transferencia?`,
   },
   {
     id: 'custom',
@@ -52,6 +57,8 @@ function StageDot({ color }) {
 // ── Main ──────────────────────────────────────────────────────────
 export default function WhatsAppModal({ onClose }) {
   const { prospects } = useAdminProspects({ alcance: 'nuevos' })
+  const { profile } = useAuth()
+  const yo = (profile?.full_name || '').split(' ')[0] || 'su asesor'
   const [search, setSearch]         = useState('')
   const [selected, setSelected]     = useState(null)   // prospect id
   const [templateId, setTemplateId] = useState('followup')
@@ -69,7 +76,7 @@ export default function WhatsAppModal({ onClose }) {
   const selectProspect = (p) => {
     setSelected(p.id)
     const tpl = TEMPLATES.find(t => t.id === templateId)
-    if (templateId !== 'custom') setMessage(tpl.build(p))
+    if (templateId !== 'custom') setMessage(tpl.build(p, yo))
   }
 
   const selectTemplate = (tpl) => {
@@ -77,20 +84,20 @@ export default function WhatsAppModal({ onClose }) {
     if (tpl.id === 'custom') {
       setMessage('')
     } else if (prospect) {
-      setMessage(tpl.build(prospect))
+      setMessage(tpl.build(prospect, yo))
     }
   }
 
   const handleSend = () => {
-    if (!prospect || !message.trim()) return
-    const phone = `52${prospect.phone}`
+    if (!canSend) return
+    const phone = `52${telefono10(prospect.phone)}`
     const url   = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`
     window.open(url, '_blank')
     setSent(true)
     setTimeout(onClose, 1600)
   }
 
-  const canSend = !!prospect && message.trim().length > 0
+  const canSend = !!telefono10(prospect?.phone) && message.trim().length > 0
 
   if (sent) {
     return (
@@ -109,7 +116,9 @@ export default function WhatsAppModal({ onClose }) {
         <>
           {prospect && (
             <div style={{ fontSize: 13, color: 'var(--fg-secondary)', marginBottom: 10, textAlign: 'center' }}>
-              Se abrirá WhatsApp con {prospect.contact} ({formatPhone(prospect.phone)})
+              {telefono10(prospect.phone)
+                ? <>Se abrirá WhatsApp con {prospect.contact} ({formatPhone(prospect.phone)})</>
+                : 'No tiene número guardado. Agrégalo en tu embudo, en Editar datos.'}
             </div>
           )}
           <Button variant="accent" block size="lg" icon="brand-whatsapp" disabled={!canSend} onClick={handleSend}>
@@ -196,6 +205,6 @@ function SentView({ prospect }) {
 }
 
 function formatPhone(phone) {
-  if (!phone) return ''
+  if (!phone) return 'sin teléfono'
   return phone.replace(/(\d{3})(\d{3})(\d{4})/, '$1 $2 $3')
 }

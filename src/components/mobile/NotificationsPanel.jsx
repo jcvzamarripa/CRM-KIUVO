@@ -13,7 +13,7 @@ const KIND_ACTION = {
   inactivity:      { screen: 'embudo',  label: 'Ver en embudo' },
   pending_visit:   { screen: 'agenda',  label: 'Ver agenda' },
   agenda_reminder: { screen: 'agenda',  label: 'Ver agenda' },
-  quote_status:    { screen: 'embudo',  stage: 'cotizacion', label: 'Ver cotización' },
+  quote_status:    { screen: 'embudo',  stage: 'negociacion', label: 'Ver cotización' },
 }
 
 const TYPE = {

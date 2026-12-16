@@ -3,9 +3,10 @@ import { supabase } from './supabase'
 /**
  * El prospecto al que pertenece una cotización. Si aún no existe lo crea, para
  * que toda cotización con cliente tenga quien le dé seguimiento.
+ * nuevoId: el id que tendrá si hay que crearlo; fijo, para que reintentar no lo duplique.
  * Devuelve null solo cuando de verdad no se dijo para quién es.
  */
-export async function resolverCliente({ prospectId, visitId, nombre, contacto, telefono, negocio, sellerId }) {
+export async function resolverCliente({ prospectId, visitId, nombre, contacto, telefono, negocio, sellerId, nuevoId }) {
   if (prospectId) return prospectId
 
   if (visitId) {
@@ -26,7 +27,8 @@ export async function resolverCliente({ prospectId, visitId, nombre, contacto, t
     if (data) return data.id
   }
 
-  const { data, error } = await supabase.from('prospects').insert({
+  const { error } = await supabase.from('prospects').insert({
+    id: nuevoId,
     name: limpio, company: limpio,
     contact: (contacto || '').trim() || null,
     phone: telefono || negocio?.telefono || null,
@@ -35,7 +37,7 @@ export async function resolverCliente({ prospectId, visitId, nombre, contacto, t
     lat: negocio?.lat ?? null, lng: negocio?.lng ?? null,
     owner_id: sellerId, stage_id: 'cotizacion', stage_entered_at: new Date().toISOString(),
     health: 'green', value: 0,
-  }).select('id').single()
-  if (error) throw error
-  return data.id
+  })
+  if (error && error.code !== '23505') throw error
+  return nuevoId
 }

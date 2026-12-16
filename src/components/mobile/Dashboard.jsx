@@ -8,19 +8,49 @@ import { useFunnelCounts } from '../../hooks/useFunnelCounts'
 import { useTasks } from '../../hooks/useTasks'
 import { supabase } from '../../lib/supabase'
 import { useMiRuta } from '../../hooks/useMiRuta'
+import { getQueue } from '../../lib/offlineQueue'
+import { useToast } from '../../contexts/ToastContext'
 import { localDateStr, addDays, dayStartISO, monthStartISO, relativeDay } from '../../lib/dates'
 
 const DEFAULT_DAILY = { visitas: 40, prospectos: 10 }
 
+const VACIO = {
+  monthlySales: 0, goal: 100000, dailyGoals: DEFAULT_DAILY,
+  todayVisits: 0, todayVerified: 0, todayNew: 0, todayQuotes: 0, todaySold: 0,
+  paraHoy: 0, porCerrar: 0, atRiskProspects: [], inactiveCount: 0,
+}
+
+// Lo último que se vio, para abrir sin señal sin enseñar ceros. De un día para
+// otro solo se conserva lo del mes.
+const COPIA = 'kiuvo_inicio'
+function leerCopia(sellerId) {
+  try {
+    const c = JSON.parse(localStorage.getItem(COPIA))
+    if (c?.sellerId !== sellerId) return null
+    if (c.dia === localDateStr()) return c.datos
+    const { goal, monthlySales, porCerrar } = c.datos
+    return { ...VACIO, hora: c.datos.hora, goal, porCerrar, monthlySales: c.dia.slice(0, 7) === localDateStr().slice(0, 7) ? monthlySales : 0 }
+  } catch { return null }
+}
+
+/** Lo de hoy que sigue en el teléfono, para que ya cuente. */
+function sinEnviar() {
+  const hoy = getQueue().filter(i => new Date(i.timestamp) >= new Date(dayStartISO()))
+  const cot = hoy.filter(i => i.type === 'INSERT_QUOTE').map(i => i.payload)
+  const vendido = cot.filter(q => q.status === 'approved').reduce((s, q) => s + Number(q.total || 0), 0)
+  return {
+    // Sin hora de llegada es una corrección, no otra visita
+    visitas: hoy.filter(i => i.type === 'PARADA' && i.payload.payload.arrived_at).length,
+    cotizaciones: cot.length, vendido,
+  }
+}
+
 // ── Datos del día del vendedor ────────────────────────────────────
 function useSellerDashboard(sellerId, refreshKey) {
-  const [data, setData] = useState({
-    monthlySales: 0, goal: 100000,
-    dailyGoals: DEFAULT_DAILY,
-    todayVisits: 0, todayVerified: 0, todayNew: 0, todayQuotes: 0, todayWins: 0,
-    paraHoy: 0, atRiskProspects: [], inactiveCount: 0,
-  })
-  const [loading, setLoading] = useState(true)
+  const [data, setData] = useState(() => leerCopia(sellerId) || VACIO)
+  const [loading, setLoading] = useState(() => !leerCopia(sellerId))
+  const [enCola, setEnCola] = useState(sinEnviar)
+  const [viejo, setViejo] = useState(false)
 
   const load = useCallback(async () => {
     if (!sellerId || !supabase) { setLoading(false); return }
@@ -30,7 +60,7 @@ function useSellerDashboard(sellerId, refreshKey) {
     const days30ago  = new Date(Date.now() - 30 * 86400000).toISOString()
     const count      = { count: 'exact', head: true }
 
-    const [profileRes, goalsRes, salesRes, visitsRes, newRes, quotesRes, winsRes, atRiskRes, inactiveRes, hoyRes, rutaRes] = await Promise.all([
+    const [profileRes, goalsRes, salesRes, visitsRes, newRes, quotesRes, winsRes, cerrarRes, atRiskRes, inactiveRes, hoyRes, rutaRes] = await Promise.all([
       supabase.from('profiles').select('goal_amount').eq('id', sellerId).single(),
       supabase.from('seller_goals').select('goal_visitas, goal_prospectos')
         .eq('seller_id', sellerId).eq('period', 'Día').maybeSingle(),
@@ -42,8 +72,10 @@ function useSellerDashboard(sellerId, refreshKey) {
         .eq('owner_id', sellerId).gte('created_at', dayStart),
       supabase.from('quotes').select('id', count)
         .eq('seller_id', sellerId).gte('created_at', dayStart),
-      supabase.from('quotes').select('id', count)
+      supabase.from('quotes').select('total')
         .eq('seller_id', sellerId).eq('status', 'approved').gte('approved_at', dayStart),
+      supabase.from('prospects').select('value')
+        .eq('owner_id', sellerId).eq('stage_id', 'negociacion').is('archived_at', null),
       supabase.from('prospects').select('id, name, stage_id, health, days_in_stage, last_contact_at')
         .eq('owner_id', sellerId).is('archived_at', null).in('health', ['amber', 'red'])
         .order('health', { ascending: true }).limit(5),
@@ -55,34 +87,47 @@ function useSellerDashboard(sellerId, refreshKey) {
         .eq('seller_id', sellerId).eq('fecha', localDateStr()).neq('status', 'cancelada'),
     ])
 
-    const visits = visitsRes.data || []
-    const atRisk = atRiskRes.data || []
-    const puertasHoy = (rutaRes.data || []).filter(r => !r.reserva).reduce((n, r) => n + Number(r.paradas), 0)
-
-    setData({
-      monthlySales: (salesRes.data || []).reduce((s, r) => s + Number(r.total || 0), 0),
-      goal:         profileRes.data?.goal_amount || 100000,
-      dailyGoals: {
-        visitas:    puertasHoy || goalsRes.data?.goal_visitas || DEFAULT_DAILY.visitas,
-        prospectos: goalsRes.data?.goal_prospectos || DEFAULT_DAILY.prospectos,
-      },
-      todayVisits:   visits.length,
-      todayVerified: visits.filter(v => v.verification === 'verified' || v.verification === 'no_reference').length,
-      todayNew:      newRes.count ?? 0,
-      todayQuotes:   quotesRes.count ?? 0,
-      todayWins:     winsRes.count ?? 0,
-      paraHoy:         hoyRes.count ?? 0,
-      atRiskProspects: atRisk,
-      inactiveCount:   inactiveRes.count ?? 0,
+    const suma = (r, campo) => r.data.reduce((s, x) => s + Number(x[campo] || 0), 0)
+    setData(prev => {
+      const v = (res, valor, campo) => (res.error ? prev[campo] : valor())
+      const puertasHoy = (rutaRes.data || []).filter(r => !r.reserva).reduce((n, r) => n + Number(r.paradas), 0)
+      const datos = {
+        hora: visitsRes.error ? prev.hora : new Date().toISOString(),
+        monthlySales:    v(salesRes,    () => suma(salesRes, 'total'), 'monthlySales'),
+        goal:            v(profileRes,  () => profileRes.data?.goal_amount || 100000, 'goal'),
+        dailyGoals:      v(goalsRes.error ? goalsRes : rutaRes, () => ({
+          visitas:    puertasHoy || goalsRes.data?.goal_visitas || DEFAULT_DAILY.visitas,
+          prospectos: goalsRes.data?.goal_prospectos || DEFAULT_DAILY.prospectos,
+        }), 'dailyGoals'),
+        todayVisits:     v(visitsRes,   () => visitsRes.data.length, 'todayVisits'),
+        todayVerified:   v(visitsRes,   () => visitsRes.data.filter(x => x.verification === 'verified' || x.verification === 'no_reference').length, 'todayVerified'),
+        todayNew:        v(newRes,      () => newRes.count ?? 0, 'todayNew'),
+        todayQuotes:     v(quotesRes,   () => quotesRes.count ?? 0, 'todayQuotes'),
+        todaySold:       v(winsRes,     () => suma(winsRes, 'total'), 'todaySold'),
+        porCerrar:       v(cerrarRes,   () => suma(cerrarRes, 'value'), 'porCerrar'),
+        paraHoy:         v(hoyRes,      () => hoyRes.count ?? 0, 'paraHoy'),
+        atRiskProspects: v(atRiskRes,   () => atRiskRes.data, 'atRiskProspects'),
+        inactiveCount:   v(inactiveRes, () => inactiveRes.count ?? 0, 'inactiveCount'),
+      }
+      try { localStorage.setItem(COPIA, JSON.stringify({ sellerId, dia: localDateStr(), datos })) } catch { /* sin espacio */ }
+      return datos
     })
+    setEnCola(sinEnviar())
+    setViejo(!!visitsRes.error)
     setLoading(false)
   }, [sellerId])
 
   useEffect(() => { load() }, [load, refreshKey])
-  return { ...data, loading }
+  return {
+    ...data, loading, viejo, enCola: enCola.visitas,
+    todayVisits:  data.todayVisits + enCola.visitas,
+    todayQuotes:  data.todayQuotes + enCola.cotizaciones,
+    todaySold:    data.todaySold + enCola.vendido,
+    monthlySales: data.monthlySales + enCola.vendido,
+  }
 }
 
-const fmt = n => '$' + (n ?? 0).toLocaleString('es-MX')
+const fmt = n => '$' + Math.round(n ?? 0).toLocaleString('es-MX')
 
 function SectionHead({ title, action, onAction }) {
   return (
@@ -136,9 +181,9 @@ function Header({ profile, onOpenNotifications, dark, onToggleDark, unreadCount 
 
 // ── Mi día: metas diarias ─────────────────────────────────────────
 function DayCard({ dash }) {
-  const { todayVisits, todayVerified, todayNew, dailyGoals, loading } = dash
+  const { todayVisits, todayVerified, todayNew, dailyGoals, enCola, loading } = dash
   const left = Math.max(dailyGoals.visitas - todayVisits, 0)
-  const unverified = todayVisits - todayVerified
+  const unverified = todayVisits - todayVerified - enCola
 
   return (
     <Card tone="ink" style={{ borderRadius: 'var(--r-xl)', padding: 20 }}>
@@ -157,6 +202,7 @@ function DayCard({ dash }) {
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
             <Pill tone="accent" icon="map-pin-check">{todayVerified} verificadas</Pill>
             {unverified > 0 && <Pill tone="on-ink" icon="alert-triangle">{unverified} sin verificar</Pill>}
+            {enCola > 0 && <Pill tone="on-ink" icon="cloud-off">{enCola} por enviar</Pill>}
           </div>
         </div>
       </div>
@@ -176,12 +222,12 @@ function DayCard({ dash }) {
 
 function StatTiles({ dash, onOpenKanban }) {
   const tiles = [
+    { v: fmt(dash.todaySold), l: 'Vendido hoy' },
     { v: dash.todayQuotes, l: 'Cotizaciones hoy' },
-    { v: dash.todayWins,   l: 'Cierres hoy' },
     { v: dash.paraHoy, l: 'Por atender hoy', onClick: () => onOpenKanban('hoy'), alert: dash.paraHoy > 0 },
   ]
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr 1fr', gap: 10 }}>
       {tiles.map(t => {
         const Tag = t.onClick ? 'button' : 'div'
         return (
@@ -190,7 +236,7 @@ function StatTiles({ dash, onOpenKanban }) {
             background: t.alert ? 'var(--coral-soft)' : 'var(--surface)',
             color: t.alert ? 'var(--coral-fg)' : 'var(--fg)',
           }}>
-            <div className="k-display" style={{ fontSize: 30, fontWeight: 700, lineHeight: 1 }}>{dash.loading ? '–' : t.v}</div>
+            <div className="k-display" style={{ fontSize: String(t.v).length > 6 ? 22 : 30, fontWeight: 700, lineHeight: '30px' }}>{dash.loading ? '–' : t.v}</div>
             <div style={{ fontSize: 13, marginTop: 6, color: t.alert ? 'inherit' : 'var(--fg-secondary)', lineHeight: 1.25 }}>{t.l}</div>
           </Tag>
         )
@@ -201,7 +247,8 @@ function StatTiles({ dash, onOpenKanban }) {
 
 // ── Tareas ────────────────────────────────────────────────────────
 function Tasks({ sellerId, refreshKey, onAbrir }) {
-  const { tasks, loading, toggle, add, remove, reload } = useTasks(sellerId)
+  const { tasks, loading, sinSenal, toggle, add, remove, reload } = useTasks(sellerId)
+  const { addToast } = useToast()
   const [draft, setDraft] = useState('')
   const today = localDateStr()
 
@@ -216,7 +263,10 @@ function Tasks({ sellerId, refreshKey, onAbrir }) {
     const title = draft.trim()
     if (!title) return
     setDraft('')
-    await add({ title })
+    if (!(await add({ title }))) {
+      setDraft(title)
+      addToast({ message: 'No se guardó la tarea. Revisa tu señal e intenta otra vez.', kind: 'error' })
+    }
   }
 
   const Row = ({ t }) => {
@@ -255,7 +305,8 @@ function Tasks({ sellerId, refreshKey, onAbrir }) {
           <div style={{ padding: '12px 0', color: 'var(--fg-tertiary)' }}>Cargando…</div>
         ) : pending.length + done.length === 0 ? (
           <div style={{ padding: '10px 0 14px', color: 'var(--fg-secondary)', fontSize: 15 }}>
-            Sin pendientes para hoy. Al registrar una visita, el próximo paso aparece aquí.
+            {sinSenal ? 'Sin señal: tus pendientes aparecen en cuanto vuelva.'
+              : 'Sin pendientes para hoy. Al registrar una visita, el próximo paso aparece aquí.'}
           </div>
         ) : (
           <div style={{ marginBottom: 6 }}>
@@ -286,16 +337,17 @@ function Tasks({ sellerId, refreshKey, onAbrir }) {
 }
 
 // ── Meta del mes ──────────────────────────────────────────────────
-function MonthCard({ monthlySales = 0, goal = 100000, loading }) {
+function MonthCard({ monthlySales = 0, goal = 100000, porCerrar = 0, loading, onPorCerrar }) {
   const pct = goal > 0 ? Math.min(monthlySales / goal, 1) : 0
   const now = new Date()
   const daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate()
+  const falta = Math.max(goal - monthlySales, 0)
 
   return (
     <Card tone="lilac" style={{ borderRadius: 'var(--r-xl)', padding: 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div style={{ fontSize: 13, fontWeight: 600, letterSpacing: '0.06em' }}>META DEL MES</div>
-        <span className="k-pill" style={{ background: 'rgba(20,16,46,0.12)', color: 'inherit' }}>{daysLeft} días restantes</span>
+        <span className="k-pill" style={{ background: 'rgba(20,16,46,0.12)', color: 'inherit' }}>{daysLeft === 0 ? 'Último día' : daysLeft === 1 ? 'Queda 1 día' : `Quedan ${daysLeft} días`}</span>
       </div>
       <div className="k-display" style={{ fontSize: 34, fontWeight: 700, lineHeight: 1.1, marginTop: 10 }}>
         {loading ? '–' : fmt(monthlySales)}
@@ -304,6 +356,20 @@ function MonthCard({ monthlySales = 0, goal = 100000, loading }) {
         de {fmt(goal)} · {Math.round(pct * 100)}%
       </div>
       <ProgressBar value={monthlySales} max={goal} color="#14102E" track="rgba(20,16,46,0.18)" height={10} />
+      {!loading && (
+        <div style={{ fontSize: 15, fontWeight: 600, marginTop: 12 }}>
+          {falta === 0 ? '¡Meta del mes cumplida!' : `Con ${fmt(Math.ceil(falta / (daysLeft + 1)))} al día la alcanzas`}
+        </div>
+      )}
+      {porCerrar > 0 && (
+        <button onClick={onPorCerrar} style={{
+          display: 'flex', alignItems: 'center', gap: 8, width: '100%', minHeight: 48, marginTop: 12, padding: '0 14px',
+          borderRadius: 'var(--r-md)', background: 'rgba(20,16,46,0.12)', color: 'inherit', fontSize: 15, textAlign: 'left',
+        }}>
+          <span style={{ flex: 1 }}>Ya cotizaste <b>{fmt(porCerrar)}</b>. Ve por ellos</span>
+          <Icon name="chevron-right" size={20} />
+        </button>
+      )}
     </Card>
   )
 }
@@ -481,12 +547,18 @@ export default function Dashboard({
   return (
     <div style={{ padding: '14px 14px 170px', display: 'flex', flexDirection: 'column', gap: 18, background: 'var(--bg)', minHeight: '100%' }}>
       <Header profile={profile} onOpenNotifications={onOpenNotifications} dark={dark} onToggleDark={onToggleDark} unreadCount={unreadCount} />
+      {dash.viejo && (
+        <div style={{ fontSize: 14, color: 'var(--fg-secondary)', textAlign: 'center' }}>
+          Sin señal{dash.hora ? ` · números de ${relativeDay(localDateStr(new Date(dash.hora))).toLowerCase()} a las ${new Date(dash.hora).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' })}` : ''}
+        </div>
+      )}
       <RutaHoy key={refreshKey} onAbrir={onOpenRuta} />
       <DayCard dash={dash} />
       <StatTiles dash={dash} onOpenKanban={onOpenKanban} />
+      <MonthCard monthlySales={dash.monthlySales} goal={dash.goal} porCerrar={dash.porCerrar} loading={dash.loading}
+        onPorCerrar={() => onOpenKanban('negociacion')} />
       <Tasks sellerId={profile?.id} refreshKey={refreshKey} onAbrir={onOpenTask} />
       <QuickActions onNewProspect={onNewProspect} onQuote={onQuote} onWhatsApp={onWhatsApp} onActivity={onRegisterVisit} />
-      <MonthCard monthlySales={dash.monthlySales} goal={dash.goal} loading={dash.loading} />
       <FollowupAlert atRiskProspects={dash.atRiskProspects} onOpen={onOpenKanban} />
       <Agenda sellerId={profile?.id} onOpenAgenda={onOpenAgenda} onOpenEvent={onOpenAgendaEvent} />
       <FunnelSummary onOpenKanban={onOpenKanban} />
