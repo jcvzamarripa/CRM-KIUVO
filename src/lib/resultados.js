@@ -7,6 +7,7 @@ export const RESULTADOS = [
   { id: 'cita',        accion: 'Agendar cita',      label: 'Cita',           icon: 'calendar-time',  tone: 'lilac',   color: '#8F7BEA', tinta: '#FFFFFF', etapa: 'Cita' },
   { id: 'volver',      accion: 'Volver otro día',   label: 'Volver',         icon: 'alert-triangle', tone: 'warning', color: '#EF9F27', tinta: '#0E0E0E', etapa: 'Por volver' },
   { id: 'no_estaba',   accion: 'No estaba, volver', label: 'No estaba',      icon: 'clock',          tone: 'warning', color: '#6B6B67', tinta: '#FFFFFF', etapa: 'Por volver' },
+  { id: 'cerrado',     accion: 'Está cerrado',      label: 'Cerrado',        icon: 'lock',           tone: undefined, color: '#0E0E0E', tinta: '#FFFFFF', etapa: null },
   { id: 'no_interesa', accion: 'No le interesa',    label: 'No le interesa', icon: 'x',              tone: 'coral',   color: '#F26B5E', tinta: '#0E0E0E', etapa: null },
 ]
 
@@ -18,6 +19,15 @@ export const RESULTADO_DE_ETAPA = {
   negociacion: 'cotizacion', cierre: 'venta', repositorio: 'no_interesa',
 }
 
+/** Cuándo abre un negocio que se encontró cerrado. La base lo reserva para esa hora. */
+export const ABRE = [
+  { id: 'manana', label: 'En la mañana' },
+  { id: 'tarde',  label: 'En la tarde' },
+  { id: 'noche',  label: 'En la noche' },
+  { id: 'no_se',  label: 'No sé' },
+  { id: 'no_existe', label: 'Ya no existe' },
+]
+
 export const MOTIVOS = ['Precio', 'Ya tiene proveedor', 'No lo necesita', 'No decide él', 'Otro']
 
 // Leaflet pinta HTML, no componentes: por eso los trazos van a mano.
@@ -27,6 +37,7 @@ const TRAZOS = {
   venta:       '<path fill="currentColor" d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"/>',
   volver:      '<path d="M12 3 2.5 20h19z"/><path d="M12 10v4M12 17v.01"/>',
   no_estaba:   '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  cerrado:     '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   no_interesa: '<path d="M6 6l12 12M18 6 6 18"/>',
 }
 

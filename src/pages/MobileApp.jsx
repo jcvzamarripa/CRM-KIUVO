@@ -1,4 +1,4 @@
-import React, { useState, Suspense, lazy } from 'react'
+import React, { useState, useEffect, Suspense, lazy } from 'react'
 import { useNotifications } from '../hooks/useNotifications'
 import ErrorBoundary from '../components/shared/ErrorBoundary'
 import BottomNav from '../components/mobile/BottomNav'
@@ -18,6 +18,7 @@ import Icon from '../components/shared/Icon'
 import { Card, Empty } from '../components/ui'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
+import { precargarCatalogo } from '../hooks/useProducts'
 import { lugarDeProspecto } from '../lib/siguiente'
 
 // Carga lazy: react-pdf (~1.4 MB) solo cuando el usuario abre el módulo de cotizaciones
@@ -67,6 +68,13 @@ export default function MobileApp({ dark, onToggleDark }) {
   const [masSubScreen,   setMasSubScreen]   = useState(null)  // null | 'perfil' | 'cotizaciones'
   const { profile, signOut } = useAuth()
   const notifications = useNotifications()
+
+  useEffect(() => { precargarCatalogo() }, [])
+  useEffect(() => {
+    const alSincronizar = () => setRefreshKey(k => k + 1)
+    window.addEventListener('kiuvo:sincronizado', alSincronizar)
+    return () => window.removeEventListener('kiuvo:sincronizado', alSincronizar)
+  }, [])
 
   const goKanban = (stageId) => { setKanbanJump(stageId ? { stage: stageId, ts: Date.now() } : null); setScreen('embudo') }
   const handleNotifNavigate = ({ screen: s, stage }) => {

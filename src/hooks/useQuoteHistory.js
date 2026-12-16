@@ -20,7 +20,7 @@ export function useQuoteHistory({ sellerId = null, limit = 200 } = {}) {
     let q = supabase
       .from('quotes')
       .select(`
-        id, status, total, notes, created_at, pdf_path, quote_number,
+        id, status, total, notes, created_at, pdf_path, quote_number, iva, payment_method,
         prospect:prospects ( name ),
         seller:profiles ( full_name, initials, avatar_color ),
         items:quote_items ( id )
@@ -42,6 +42,8 @@ export function useQuoteHistory({ sellerId = null, limit = 200 } = {}) {
       id:           r.id,
       shortId:      r.id.slice(0, 8).toUpperCase(),
       quoteNumber:  r.quote_number || null,
+      conIva:       r.iva == null || Number(r.iva) > 0,
+      pago:         r.payment_method || '',
       status:       r.status || 'draft',
       total:        r.total  || 0,
       pdfPath:      r.pdf_path || null,

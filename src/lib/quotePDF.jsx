@@ -105,6 +105,7 @@ export function QuotePDFDoc({
   date,
   paymentTerms,
   deliveryTime,
+  conIva = true,   // las cotizaciones de antes siempre lo llevaban
   logoUrl,
   phone   = CO_PHONE,
   address = CO_ADDRESS,
@@ -112,7 +113,7 @@ export function QuotePDFDoc({
   const subtotalBruto = items.reduce((sum, i) => sum + i.price * i.qty, 0)
   const subtotal      = items.reduce((sum, i) => sum + pdfEffectivePrice(i) * i.qty, 0)
   const savings       = subtotalBruto - subtotal
-  const ivaAmt = subtotal * IVA
+  const ivaAmt = conIva ? subtotal * IVA : 0
   const total  = subtotal + ivaAmt
 
   const shortId = quoteId ? quoteId.slice(0, 8).toUpperCase() : 'BORRADOR'
@@ -217,10 +218,12 @@ export function QuotePDFDoc({
               <Text style={[s.totalsLabel, { fontFamily: 'Helvetica-Bold', color: DARK }]}>Subtotal</Text>
               <Text style={[s.totalsValue, { fontFamily: 'Helvetica-Bold' }]}>{fmt(subtotal)}</Text>
             </View>
-            <View style={s.totalsRow}>
-              <Text style={s.totalsLabel}>IVA (16%)</Text>
-              <Text style={s.totalsValue}>{fmt(ivaAmt)}</Text>
-            </View>
+            {conIva && (
+              <View style={s.totalsRow}>
+                <Text style={s.totalsLabel}>IVA (16%)</Text>
+                <Text style={s.totalsValue}>{fmt(ivaAmt)}</Text>
+              </View>
+            )}
             <View style={s.totalsFinalRow}>
               <Text style={s.totalsFinalLabel}>TOTAL</Text>
               <Text style={s.totalsFinalValue}>{fmt(total)}</Text>
@@ -249,7 +252,11 @@ export function QuotePDFDoc({
         {/* ── Commercial conditions ── */}
         <View style={s.condWrap}>
           <Text style={s.condTitle}>Condiciones Comerciales</Text>
-          <Text style={s.condItem}>• Los precios están expresados en pesos mexicanos (MXN) e incluyen IVA al 16%.</Text>
+          <Text style={s.condItem}>
+            {conIva
+              ? '• Precios en pesos mexicanos (MXN). El total incluye IVA al 16%.'
+              : '• Precios en pesos mexicanos (MXN), sin IVA. Con pago con tarjeta o terminal se agrega el 16%.'}
+          </Text>
           <Text style={s.condItem}>• Esta cotización tiene una vigencia de 15 días naturales a partir de la fecha de emisión.</Text>
           <Text style={s.condItem}>• Los descuentos aplican únicamente para las cantidades y condiciones indicadas en este documento.</Text>
           <Text style={s.condItem}>• El pedido se confirma con el 50% de anticipo; el saldo restante se cubre contra entrega.</Text>

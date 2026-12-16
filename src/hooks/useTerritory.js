@@ -20,9 +20,10 @@ export function useTerritory() {
     setLoading(true)
     setError(null)
 
-    const [zRes, sRes] = await Promise.all([
+    const [zRes, sRes, aRes] = await Promise.all([
       supabase.from('v_zonas_mapa').select('*'),
       supabase.from('v_sectores_mapa').select('*'),
+      supabase.from('v_sectores_avance').select('*'),
     ])
 
     if (zRes.error || sRes.error) {
@@ -32,7 +33,15 @@ export function useTerritory() {
     }
 
     setZonas(zRes.data || [])
-    setSectores(sRes.data || [])
+    const avance = Object.fromEntries((aRes.data || []).map(a => [a.id, a]))
+    setSectores((sRes.data || []).map(s => {
+      const a = avance[s.id] || {}
+      return {
+        ...s, completed_at: a.completed_at, ultima_visita: a.ultima_visita,
+        estado: a.completed_at ? 'completo'
+          : Number(s.visitados) > 0 || Number(a.rutas_asignadas) > 0 ? 'en_curso' : 'nuevo',
+      }
+    }))
     setLoading(false)
   }, [])
 
@@ -108,6 +117,16 @@ export function useTerritory() {
     return {}
   }, [])
 
+  /** Da por recorrido un sector, o lo reabre. */
+  const marcarCompleto = useCallback(async (sectorId, completo) => {
+    const completed_at = completo ? new Date().toISOString() : null
+    const { error: err } = await supabase.from('sectors').update({ completed_at }).eq('id', sectorId)
+    if (err) return { error: err.message }
+    setSectores(prev => prev.map(s => s.id === sectorId
+      ? { ...s, completed_at, estado: completo ? 'completo' : Number(s.visitados) > 0 ? 'en_curso' : 'nuevo' } : s))
+    return {}
+  }, [])
+
   /** Asigna (o libera, con sellerId null) un sector a un vendedor. */
   const asignarSector = useCallback(async (sectorId, sellerId) => {
     if (!isSupabaseConfigured) return { error: 'Sin conexión a Supabase' }
@@ -126,7 +145,7 @@ export function useTerritory() {
 
   return {
     zonas, sectores, loading, error, reload: load, asignarSector,
-    cargarNegocios, cargarRutas, cargarParadas, generarRutas, asignarRuta, primerDiaLibre,
+    cargarNegocios, cargarRutas, cargarParadas, generarRutas, asignarRuta, primerDiaLibre, marcarCompleto,
   }
 }
 

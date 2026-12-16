@@ -9,6 +9,7 @@ import { useStages } from '../../contexts/StagesContext'
 import { downloadStoredPDF } from '../../hooks/useQuoteHistory'
 import { saveFile } from '../../lib/saveFile'
 import { siguientePaso, porFecha, telefono10 } from '../../lib/siguiente'
+import { getQueueCount } from '../../lib/offlineQueue'
 // PDF: importación dinámica para no bloquear la carga inicial del seller
 
 // Lazy: evita cargar react-pdf (~1.4 MB) hasta que el usuario abre cotizaciones
@@ -49,6 +50,8 @@ function normalize(row, visitCounts = {}) {
 
 const QUOTE_STATUS_LABEL = { sent: 'Propuesta', approved: 'Cotización final', rejected: 'Rechazada', draft: 'Borrador' }
 const QUOTE_STATUS_TONE  = { sent: 'sky', approved: 'success', rejected: 'coral' }
+const EMBUDO_CACHE = 'kiuvo_mi_embudo'
+
 const ellipsis = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
 
 function Spin({ size = 18 }) {
@@ -189,7 +192,7 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
     if (!isSupabaseConfigured) { setLoadingQuotes(false); return }
     supabase
       .from('quotes')
-      .select('id, status, total, created_at, quote_number')
+      .select('id, status, total, created_at, quote_number, iva, payment_method')
       .eq('prospect_id', prospect.id)
       .order('created_at', { ascending: false })
       .then(({ data }) => {
@@ -197,6 +200,8 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
           id:          q.id,
           shortId:     q.id.slice(0, 8).toUpperCase(),
           quoteNumber: q.quote_number || null,
+          conIva: q.iva == null || Number(q.iva) > 0,
+          pago: q.payment_method || '',
           status:      q.status || 'draft',
           total:       q.total  || 0,
           dateStr:     new Date(q.created_at).toLocaleDateString('es-MX'),
@@ -270,6 +275,8 @@ function ActionSheet({ prospect, onClose, onMoveStage, onDelete, onSaveNotes, on
           prospectName={prospect.name}
           items={pdfItems}
           date={q.dateStr ? new Date(q.dateStr.split('/').reverse().join('-')) : new Date()}
+          conIva={q.conIva}
+          paymentTerms={q.pago}
           logoUrl={logoDataUrl}
         />
       ).toBlob()
@@ -860,8 +867,14 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
 
   // ── Load ──────────────────────────────────────────────────────────
   const loadProspects = useCallback(async () => {
-    setLoading(true)
     setLoadError(false)
+    let copia = null
+    try {
+      const c = JSON.parse(localStorage.getItem(EMBUDO_CACHE))
+      if (c?.userId === user.id) copia = c
+    } catch { /* sin copia guardada */ }
+    if (copia) { setProspects(copia.prospects); setQuotes(copia.quotes); setLoading(false) }
+    else setLoading(true)
 
     const [{ data: rows, error: pErr }, { data: visits }, { data: quotes }] = await Promise.all([
       supabase
@@ -882,6 +895,7 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
     ])
 
     if (pErr) {
+      if (copia) return
       setLoadError(true)
       setLoading(false)
       addToast({ message: 'Error al cargar prospectos. Verifica tu conexión.', kind: 'error' })
@@ -925,6 +939,12 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
   }, [user.id])
 
   useEffect(() => { loadProspects() }, [loadProspects, refreshKey])
+
+  // Copia para abrir el embudo sin señal
+  useEffect(() => {
+    if (loading || loadError) return
+    try { localStorage.setItem(EMBUDO_CACHE, JSON.stringify({ userId: user.id, prospects, quotes })) } catch { /* sin espacio */ }
+  }, [loading, loadError, prospects, quotes, user.id])
   useEffect(() => { if (jumpTo?.stage) setActiveStage(jumpTo.stage) }, [jumpTo])
 
   // ── Realtime ──────────────────────────────────────────────────────
@@ -1247,7 +1267,7 @@ export default function Kanban({ jumpTo, refreshKey = 0, onCheckIn, onOpenNotifi
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="k-screenhead__title">Mi embudo</div>
           <div style={{ fontSize: 13, color: 'var(--fg-secondary)', marginTop: 2 }}>
-            {loading ? '…' : `${totalAll} negocios · ${fmt(totalPot)} por cerrar`}
+            {loading ? '…' : `${totalAll} negocios · ${fmt(totalPot)} por cerrar${getQueueCount() ? ` · ${getQueueCount()} por enviar` : ''}`}
           </div>
         </div>
         <IconButton

@@ -7,6 +7,9 @@ import { useProducts } from '../../hooks/useProducts'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import { telefono10 } from '../../lib/siguiente'
+import { resolverCliente } from '../../lib/clientes'
+import { esFallaDeRed, haySenal } from '../../lib/checkin'
+import { paradasGuardadas } from '../../hooks/useMiRuta'
 import { QuotePDFDoc } from '../../lib/quotePDF'
 import useOnlineStatus from '../../hooks/useOnlineStatus'
 import { enqueue } from '../../lib/offlineQueue'
@@ -39,8 +42,7 @@ function computeDiscount(product, qty) {
 }
 
 // ── SuccessView ───────────────────────────────────────────────────
-function SuccessView({ items, prospectId, prospectName, contactName, prospectEmail, prospectPhone, sellerName, pdfFile, pdfLink, venta, onClose }) {
-  const total   = items.reduce((s, i) => s + effectivePrice(i) * i.qty, 0)
+function SuccessView({ items, prospectId, prospectName, contactName, prospectEmail, prospectPhone, sellerName, pdfFile, pdfLink, venta, total, iva, onClose }) {
   const savings = items.reduce((s, i) => s + (i.price - effectivePrice(i)) * i.qty, 0)
   const [sharing, setSharing]   = useState(false)
   const [shareMsg, setShareMsg] = useState('')
@@ -58,7 +60,7 @@ function SuccessView({ items, prospectId, prospectName, contactName, prospectEma
     '',
     ...items.map(i => `• ${i.qty} × ${i.name}`),
     '',
-    `*Total: ${fmt(total)}*`,
+    `*Total: ${fmt(total)}*${iva > 0 ? ' (IVA incluido)' : ''}`,
     ...(pdfLink ? ['', `Aquí la puede ver: ${pdfLink}`] : []),
   ].join('\n')
 
@@ -196,7 +198,7 @@ function SuccessView({ items, prospectId, prospectName, contactName, prospectEma
           </div>
         )}
         <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-          <span style={{ fontSize: 15, fontWeight: 600 }}>Total</span>
+          <span style={{ fontSize: 15, fontWeight: 600 }}>{iva > 0 ? `Total, con ${fmt(iva)} de IVA` : 'Total'}</span>
           <span className="k-num" style={{ fontSize: 28 }}>{fmt(total)}</span>
         </div>
       </Card>
@@ -305,14 +307,17 @@ function QtyInput({ qty, onChange, style }) {
 
 // ── Payment options ───────────────────────────────────────────────
 const PAYMENT_OPTIONS = [
-  'Contado Efectivo',
+  'Efectivo',
   'Transferencia',
-  'Tarjeta de Crédito',
-  '50% anticipo / 50% contra entrega',
+  'Tarjeta / terminal',
   '3 MSI',
   '6 MSI',
+  '50% anticipo / 50% contra entrega',
   'Otro',
 ]
+const CON_TARJETA = new Set(['Tarjeta / terminal', '3 MSI', '6 MSI'])
+const IVA = 0.16
+const centavos = n => Math.round(n * 100) / 100
 
 // ── Main ──────────────────────────────────────────────────────────
 /** venta: lo que se captura ya se vendió; se guarda como aprobado y cuenta para la meta. */
@@ -328,7 +333,8 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
   const [prospectName, setProspectName]   = useState(initialProspectName)
   const [prospectId, setProspectId]       = useState(initialProspectId)
   const [prospectEmail, setProspectEmail] = useState('')
-  const [showProspects, setShowProspects] = useState(false)
+  // Abierto de entrada: los negocios de la ruta a la vista
+  const [showProspects, setShowProspects] = useState(!initialProspectName)
   const [prospects, setProspects]         = useState([])
   const [submitting, setSubmitting]       = useState(false)
   const [serverError, setServerError]     = useState('')
@@ -344,7 +350,10 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
   const [nameEditData, setNameEditData] = useState({ name: '', sku: '' })
   // Extra quote fields
   const [contactName, setContactName]     = useState(initialContactName)
-  const [paymentSel, setPaymentSel]       = useState('')          // selected option
+  const [paymentSel, setPaymentSel]       = useState('Efectivo')
+  const [conIva, setConIva]               = useState(false)       // solo con tarjeta o terminal
+  const [negocio, setNegocio]             = useState(null)        // puerta de la ruta elegida como cliente
+  const [quoteId]                         = useState(() => crypto.randomUUID())
   const [paymentOther, setPaymentOther]   = useState('')          // free text when "Otro"
   const paymentTerms = paymentSel === 'Otro' ? paymentOther : paymentSel
   const [deliveryTime, setDeliveryTime]   = useState('7 días hábiles')
@@ -460,20 +469,33 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
     setItems(prev => prev.map(i => i.id === id ? { ...i, extraDiscount: null } : i))
   }
 
-  const total      = items.reduce((s, i) => s + effectivePrice(i) * i.qty, 0)
+  const subtotal   = centavos(items.reduce((s, i) => s + effectivePrice(i) * i.qty, 0))
+  const iva        = conIva ? centavos(subtotal * IVA) : 0
+  const total      = centavos(subtotal + iva)
   const savings    = items.reduce((s, i) => s + (i.price - effectivePrice(i)) * i.qty, 0)
   const hasExtraDisc = items.some(i => i.extraDiscount?.value > 0)
   const sinCliente = !prospectId && !prospectName.trim()
-  const canSubmit  = items.length > 0 && !sinCliente && !submitting
+  const canSubmit  = items.length > 0 && !submitting
+
+  function elegirPago(v) {
+    setPaymentSel(v)
+    if (CON_TARJETA.has(v)) setConIva(true)
+    else if (v === 'Efectivo' || v === 'Transferencia') setConIva(false)
+  }
+  function elegirIva(on) {
+    setConIva(on)
+    if (on && (paymentSel === 'Efectivo' || paymentSel === 'Transferencia')) setPaymentSel('Tarjeta / terminal')
+    if (!on && CON_TARJETA.has(paymentSel)) setPaymentSel('Efectivo')
+  }
 
   const handleSubmit = async () => {
     if (!canSubmit) return
     setSubmitting(true)
     setServerError('')
 
-    // ── OFFLINE: encolar y generar PDF localmente ─────────────────────────────
-    if (!isOnline) {
-      const tempId = crypto.randomUUID()
+    // ── Sin señal: se guarda en el teléfono y el PDF se genera aquí mismo ─────
+    const guardarSinSenal = async () => {
+      const tempId = quoteId
       enqueue({
         type: 'INSERT_QUOTE',
         table: 'quotes',
@@ -483,10 +505,15 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
           seller_id:    user.id,
           status:       venta ? 'approved' : 'sent',
           total,
+          iva,
+          payment_method: paymentTerms || null,
           notes:        !prospectId && prospectName ? prospectName : null,
           // Datos para regenerar PDF y items al sincronizar
           _sync: {
             visitId,
+            negocio,
+            phone: initialPhone || null,
+            conIva,
             prospectName,
             contactName,
             sellerName:    profile?.full_name || '',
@@ -534,6 +561,7 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
               }))}
             date={new Date()}
             paymentTerms={paymentTerms}
+            conIva={conIva}
             deliveryTime={deliveryTime}
             logoUrl={logoDataUrl}
           />
@@ -551,29 +579,22 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
       onGenerated?.(prospectName, total)
       setSubmitting(false)
       setStep('success')
-      return
     }
-    // ── FIN OFFLINE ───────────────────────────────────────────────────────────
+    if (!isOnline || !(await haySenal())) return guardarSinSenal()
 
     // Toda cotización lleva a alguien en el embudo: si no, nadie le da seguimiento
-    let clienteId = prospectId
-    if (!clienteId && visitId) {
-      const { data: visita } = await supabase.from('visits').select('prospect_id').eq('id', visitId).maybeSingle()
-      clienteId = visita?.prospect_id ?? null
-    }
-    if (!clienteId) {
-      const nombre = prospectName.trim()
-      const { data: nuevo, error: pErr } = await supabase.from('prospects').insert({
-        name: nombre, company: nombre, contact: contactName.trim() || null, phone: initialPhone || null,
-        owner_id: user.id, stage_id: 'cotizacion', stage_entered_at: new Date().toISOString(),
-        health: 'green', value: 0,
-      }).select('id').single()
-      if (pErr) {
-        setServerError(`No se pudo guardar el cliente: ${pErr.message}`)
-        setSubmitting(false)
-        return
-      }
-      clienteId = nuevo.id
+    let clienteId = null
+    try {
+      clienteId = await resolverCliente({
+        prospectId, visitId, nombre: prospectName, contacto: contactName,
+        telefono: initialPhone, negocio, sellerId: user.id,
+      })
+    } catch (e) {
+      // Incluye "la visita aún no se sincroniza": la cola la manda después
+      if (esFallaDeRed(e)) return guardarSinSenal()
+      setServerError(`No se pudo guardar el cliente: ${e.message}`)
+      setSubmitting(false)
+      return
     }
     setProspectId(clienteId)
 
@@ -597,10 +618,14 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
         status:       venta ? 'approved' : 'sent',
         total,
         quote_number: quoteNumber,
+        id:           quoteId,
+        iva,
+        payment_method: paymentTerms || null,
       })
       .select()
       .single()
 
+    if (qErr && esFallaDeRed(qErr)) return guardarSinSenal()
     if (qErr) {
       console.error('quotes insert error:', qErr)
       setServerError(
@@ -668,6 +693,7 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
               }))}
           date={new Date()}
           paymentTerms={paymentTerms}
+          conIva={conIva}
           deliveryTime={deliveryTime}
           logoUrl={logoDataUrl}
         />
@@ -707,9 +733,19 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
   }
 
   // Filtered prospect dropdown
-  const prospectMatches = prospects.filter(p =>
-    p.name.toLowerCase().includes(prospectName.toLowerCase())
-  )
+  const busca = prospectName.trim().toLowerCase()
+  const puertas = initialProspectName ? [] : paradasGuardadas(user.id)
+  const yaProspecto = new Set(puertas.map(p => p.prospect_id).filter(Boolean))
+  const opciones = [
+    ...puertas.map(p => ({
+      key: p.id, name: p.nombre, sub: [p.calle, p.numero].filter(Boolean).join(' '), enRuta: true,
+      prospectId: p.prospect_id || null, negocio: p, contact: p.contacto || '',
+    })),
+    ...prospects.filter(p => !yaProspecto.has(p.id)).map(p => ({
+      key: p.id, name: p.name, sub: 'En tu embudo', prospectId: p.id, negocio: null, email: p.email,
+      contact: p.contact || p.notes?.match(/^Contacto:\s*(.+?)(\n|$)/m)?.[1]?.trim() || '',
+    })),
+  ].filter(o => !busca || o.name.toLowerCase().includes(busca)).slice(0, 40)
 
   if (step === 'success') {
     return (
@@ -717,12 +753,14 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
         <SuccessView
           items={items}
           venta={venta}
+          total={total}
+          iva={iva}
           pdfLink={pdfLink}
           prospectId={prospectId}
           contactName={contactName}
           prospectName={prospectName}
           prospectEmail={prospectEmail}
-          prospectPhone={initialPhone || prospects.find(p => p.id === prospectId)?.phone || ''}
+          prospectPhone={initialPhone || negocio?.telefono || prospects.find(p => p.id === prospectId)?.phone || ''}
           sellerName={profile?.full_name}
           pdfFile={pdfFile}
           onClose={onClose}
@@ -748,8 +786,15 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
           <>
             {items.length > 0 && (
               <div style={{ marginBottom: 12 }}>
+                <Segmented
+                  size="lg" style={{ display: 'flex', marginBottom: 10 }}
+                  options={[{ id: 'no', label: 'Efectivo, sin IVA' }, { id: 'si', label: 'Tarjeta, +16% IVA' }]}
+                  value={conIva ? 'si' : 'no'} onChange={v => elegirIva(v === 'si')}
+                />
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                  <span style={{ fontSize: 14, color: 'var(--fg-secondary)' }}>{items.length} producto{items.length !== 1 ? 's' : ''}</span>
+                  <span style={{ fontSize: 14, color: 'var(--fg-secondary)' }}>
+                    {conIva ? `${fmt(subtotal)} + ${fmt(iva)} de IVA` : `${items.length} producto${items.length !== 1 ? 's' : ''}`}
+                  </span>
                   <span className="k-num" style={{ fontSize: 30 }}>{fmt(total)}</span>
                 </div>
                 {savings > 0 && (
@@ -772,7 +817,7 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
               </div>
             )}
             {items.length > 0 && sinCliente && (
-              <div style={{ fontSize: 14, color: 'var(--fg-secondary)', textAlign: 'center', marginBottom: 10 }}>Falta: escribe el cliente, arriba</div>
+              <div style={{ fontSize: 14, color: 'var(--fg-secondary)', textAlign: 'center', marginBottom: 10 }}>Sin cliente no entra a tu embudo</div>
             )}
             <Button variant="accent" size="lg" block icon="file-invoice" loading={submitting} disabled={!canSubmit} onClick={handleSubmit}>
               {submitting ? 'Guardando…' : venta ? 'Registrar venta' : 'Generar cotización'}
@@ -787,51 +832,50 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
           </div>
         ) : (
           <>
-        <Label>Cliente</Label>
+        <Label>¿Para qué negocio?</Label>
         <div style={{ position: 'relative', marginBottom: 22 }}>
           <SearchInput
             value={prospectName}
             onChange={v => {
               setProspectName(v)
               setProspectId(null)
+              setNegocio(null)
               setShowProspects(true)
             }}
             onFocus={() => setShowProspects(true)}
-            onBlur={() => setTimeout(() => setShowProspects(false), 150)}
-            placeholder="Buscar o escribir el cliente…"
+            placeholder="Busca o escribe el nombre"
           />
-          {prospectId && (
+          {(prospectId || negocio) && (
             <span style={{
-              position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)',
+              position: 'absolute', right: 10, top: 10,
               width: 28, height: 28, borderRadius: '50%', background: 'var(--primary-bg)', color: 'var(--primary-fg)',
               display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none',
             }}>
               <Icon name="check" size={16} />
             </span>
           )}
-          {showProspects && prospectMatches.length > 0 && (
+          {showProspects && opciones.length > 0 && (
             <div style={{
-              position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 10,
-              background: 'var(--surface)', borderRadius: 'var(--r-lg)', marginTop: 6,
-              maxHeight: 230, overflowY: 'auto', boxShadow: 'var(--shadow-float)',
+              background: 'var(--surface)', borderRadius: 'var(--r-lg)', marginTop: 8,
+              maxHeight: 260, overflowY: 'auto',
             }}>
-              {prospectMatches.map(p => (
+              {opciones.map(o => (
                 <button
-                  key={p.id}
-                  className="k-row"
-                  onMouseDown={() => {
-                    setProspectName(p.name)
-                    setProspectId(p.id)
-                    setProspectEmail(p.email ?? '')
-                    // contact column first; fall back to "Contacto: X" inside notes
-                    const contact = p.contact ||
-                      p.notes?.match(/^Contacto:\s*(.+?)(\n|$)/m)?.[1]?.trim() || ''
-                    if (contact) setContactName(contact)
+                  key={o.key} type="button" className="k-row"
+                  onClick={() => {
+                    setProspectName(o.name)
+                    setProspectId(o.prospectId)
+                    setNegocio(o.negocio)
+                    setProspectEmail(o.email ?? '')
+                    if (o.contact) setContactName(o.contact)
                     setShowProspects(false)
                   }}
-                  style={{ fontSize: 15, minHeight: 48 }}
                 >
-                  {p.name}
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span style={{ display: 'block', fontSize: 16, fontWeight: 600 }}>{o.name}</span>
+                    {o.sub && <span style={{ display: 'block', fontSize: 13, color: 'var(--fg-secondary)' }}>{o.sub}</span>}
+                  </span>
+                  {o.enRuta && <Pill tone="accent">En tu ruta</Pill>}
                 </button>
               ))}
             </div>
@@ -1076,10 +1120,8 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
             <select
               className="k-input"
               value={paymentSel}
-              onChange={e => setPaymentSel(e.target.value)}
-              style={{ color: paymentSel ? 'var(--fg)' : 'var(--fg-tertiary)' }}
+              onChange={e => elegirPago(e.target.value)}
             >
-              <option value="">— Seleccionar —</option>
               {PAYMENT_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
             </select>
             {paymentSel === 'Otro' && (

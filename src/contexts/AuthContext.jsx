@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react'
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
 
 const AuthContext = createContext(null)
@@ -22,10 +22,20 @@ function translateError(message) {
   return message ?? 'Error inesperado. Intenta de nuevo.'
 }
 
+// Última sesión confirmada. Si al abrir no hay señal para renovarla, la app
+// entra con ella; los permisos los sigue decidiendo la base.
+const SESION = 'kiuvo_ultima_sesion'
+const leerSesion = () => { try { return JSON.parse(localStorage.getItem(SESION)) } catch { return null } }
+const hayTokenGuardado = () => {
+  try { return Object.keys(localStorage).some(k => /^sb-.*-auth-token$/.test(k)) } catch { return false }
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser]       = useState(null)
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
+  const listoRef = useRef(false)
+  useEffect(() => { listoRef.current = !loading }, [loading])
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -47,18 +57,19 @@ export function AuthProvider({ children }) {
       if (session?.user) {
         setUser(session.user)
         fetchProfile(session.user)
-      } else {
+      } else if (!entrarSinSenal()) {
         setLoading(false)
       }
     })
 
     // React to login, logout, and token refresh events
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
+      (event, session) => {
         if (session?.user) {
           setUser(session.user)
           fetchProfile(session.user)
-        } else {
+        } else if (event === 'SIGNED_OUT' || !entrarSinSenal()) {
+          if (event === 'SIGNED_OUT') localStorage.removeItem(SESION)
           setUser(null)
           setProfile(null)
           setLoading(false)
@@ -66,20 +77,43 @@ export function AuthProvider({ children }) {
       }
     )
 
-    return () => subscription.unsubscribe()
+    // Sin señal, renovar la sesión puede tardar 30 s: no se hace esperar a nadie
+    const espera = setTimeout(() => { if (!listoRef.current) entrarSinSenal() }, 2000)
+
+    return () => { clearTimeout(espera); subscription.unsubscribe() }
   }, [])
 
+  function entrarSinSenal() {
+    const s = leerSesion()
+    if (!s?.user || !hayTokenGuardado()) return false
+    setUser(s.user)
+    setProfile(s.profile)
+    setLoading(false)
+    return true
+  }
+
   async function fetchProfile(authUser) {
-    const { data: profileData } = await supabase
+    const { data: profileData, error } = await supabase
       .from('profiles')
       .select('*')
       .eq('id', authUser.id)
       .single()
 
+    const guardada = leerSesion()
+    if (error && guardada?.user?.id === authUser.id) {
+      setProfile(guardada.profile)
+      setLoading(false)
+      return
+    }
+
     // user_metadata lo puede editar el propio usuario: el rol solo sale de profiles
     const role = profileData?.role || 'seller'
 
-    setProfile({ ...(profileData ?? { id: authUser.id }), role })
+    const perfil = { ...(profileData ?? { id: authUser.id }), role }
+    setProfile(perfil)
+    if (profileData) {
+      try { localStorage.setItem(SESION, JSON.stringify({ user: { id: authUser.id, email: authUser.email }, profile: perfil })) } catch { /* sin espacio */ }
+    }
     setLoading(false)
   }
 

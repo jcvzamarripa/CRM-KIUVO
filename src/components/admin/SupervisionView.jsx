@@ -17,6 +17,7 @@ const OUTCOME = {
   cotizacion:  'Pidió cotización',
   venta:       'Venta cerrada',
   no_interesa: 'No le interesa',
+  cerrado:     'Estaba cerrado',
 }
 const KIND = { call: 'Llamada', whatsapp: 'WhatsApp', email: 'Email' }
 
@@ -60,7 +61,7 @@ function useFieldDay(dateStr) {
         .lte('due_date', dateStr)
         .or(`done_at.is.null,done_at.gte.${from}`)
         .order('due_date', { ascending: true }),
-      supabase.from('v_rutas').select('seller_id, titulo, sector_code, turno, paradas, hechas')
+      supabase.from('v_rutas').select('seller_id, titulo, sector_code, turno, paradas, hechas, reserva')
         .eq('fecha', dateStr).neq('status', 'cancelada').not('seller_id', 'is', null),
     ])
 
@@ -91,7 +92,7 @@ function useFieldDay(dateStr) {
         id: p.id, name: p.full_name, initials: p.initials, color: p.avatar_color || '#185FA5',
         enCampo: p.en_campo !== false,
         // La meta del día son las puertas de su ruta
-        goalVisits: misRutas.reduce((n, r) => n + Number(r.paradas), 0) || goals[p.id]?.goal_visitas || DEFAULT_DAILY.visitas,
+        goalVisits: misRutas.filter(r => !r.reserva).reduce((n, r) => n + Number(r.paradas), 0) || goals[p.id]?.goal_visitas || DEFAULT_DAILY.visitas,
         goalNew:    goals[p.id]?.goal_prospectos || DEFAULT_DAILY.prospectos,
         visits:     field.length,
         verified:   field.filter(v => !isFlagged(v)).length,
@@ -247,7 +248,7 @@ function SellerRow({ s, selected, onSelect }) {
           track={selected ? 'rgba(255,255,255,0.16)' : 'var(--bg-tertiary)'} />
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {s.rutas.map(r => <Pill key={r.titulo} tone={selected ? 'on-ink' : 'sky'} icon="navigation">{r.sector_code} · {r.hechas}/{r.paradas} puertas</Pill>)}
+        {s.rutas.map(r => <Pill key={r.titulo} tone={selected ? 'on-ink' : 'sky'} icon="navigation">{r.reserva ? r.titulo : r.sector_code} · {r.hechas}/{r.paradas}</Pill>)}
         {idle && <Pill tone="warning">Sin actividad</Pill>}
         {s.ventas > 0 && <Pill tone="accent" icon="star">{s.ventas} venta{s.ventas > 1 ? 's' : ''}</Pill>}
         {s.citas > 0 && <Pill tone={selected ? 'on-ink' : undefined}>{s.citas} cita{s.citas > 1 ? 's' : ''}</Pill>}

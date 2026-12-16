@@ -9,6 +9,12 @@ import { useSellers } from '../../hooks/useSellers'
 // ─── Constantes ───────────────────────────────────────────────────────────────
 // Puertas por vendedor al día: mínimo 35, ideal 40.
 const CONTACTOS_DIA = 40
+// Cómo va cada sector, en el mapa y en la lista
+const ESTADO = {
+  completo: { label: 'Completado',  color: '#1D9E75', tone: 'success', icon: 'circle-check' },
+  en_curso: { label: 'En curso',    color: '#EF9F27', tone: 'warning', icon: 'navigation' },
+  nuevo:    { label: 'Sin empezar', color: '#9A9A94' },
+}
 const diasDe = objetivo => Math.max(1, Math.round(objetivo / CONTACTOS_DIA))
 const SIN_ASIGNAR   = '#9A9890'   // gris para lo que nadie trae
 
@@ -242,7 +248,7 @@ function Avance({ visitados, objetivo }) {
 export default function TerritoryView() {
   const {
     zonas, sectores, loading, error, reload, asignarSector,
-    cargarNegocios, cargarRutas, cargarParadas, generarRutas, asignarRuta, primerDiaLibre,
+    cargarNegocios, cargarRutas, cargarParadas, generarRutas, asignarRuta, primerDiaLibre, marcarCompleto,
   } = useTerritory()
   const { sellers } = useSellers()
   const enCampo = sellers.filter(s => s.enCampo)
@@ -300,9 +306,7 @@ export default function TerritoryView() {
     const q = busqueda.trim().toLowerCase()
     return sectores
       .filter(s => s.zone_id === zonaAbierta)
-      .filter(s => filtro === 'todos'
-                || (filtro === 'libres'    && !s.seller_id)
-                || (filtro === 'asignados' && s.seller_id))
+      .filter(s => filtro === 'todos' || s.estado === filtro)
       .filter(s => !q
                 || s.code.toLowerCase().includes(q)
                 || (porId[s.seller_id]?.name || '').toLowerCase().includes(q))
@@ -325,16 +329,15 @@ export default function TerritoryView() {
       }))
     }
     return sectoresVisibles.map(s => {
-      const v = porId[s.seller_id]
       return {
         id: s.id, geojson: s.geojson,
-        color: v?.color || (s.seller_id ? s.zona_color : SIN_ASIGNAR),
+        color: ESTADO[s.estado].color,
         tooltip: `<b>${s.code}</b> · ${num(s.objetivo)} negocios · `
                + `${diasDe(s.objetivo)} ${diasDe(s.objetivo) === 1 ? 'día' : 'días'}`
-               + (v ? ` · ${v.name}` : ' · sin asignar'),
+               + ` · ${ESTADO[s.estado].label} · ${num(s.visitados)} visitados`,
       }
     })
-  }, [zonaAbierta, sectorAbierto, sectores, zonas, sectoresVisibles, porId])
+  }, [zonaAbierta, sectorAbierto, sectores, zonas, sectoresVisibles])
 
   // Con una ruta abierta solo se pintan sus paradas numeradas; si no, todos
   // los negocios del sector. Ver las dos capas encima es ilegible.
@@ -444,10 +447,20 @@ export default function TerritoryView() {
             )}
             <div style={{ flex: 1 }} />
             {!ruta && (
+              <Button variant="soft" size="sm" icon={sector.estado === 'completo' ? 'rotate-clockwise' : 'circle-check'}
+                      style={{ background: 'var(--surface)' }}
+                      onClick={async () => {
+                        const { error: err } = await marcarCompleto(sector.id, sector.estado !== 'completo')
+                        if (err) setAviso({ texto: err })
+                      }}>
+                {sector.estado === 'completo' ? 'Reabrir sector' : 'Marcar completado'}
+              </Button>
+            )}
+            {!ruta && (
               <Button variant="primary" size="sm" loading={generando}
                       onClick={handleGenerarRutas}>
                 <Icon name="navigation" size={16} />
-                {rutas.length ? 'Rehacer rutas' : 'Generar rutas por turno'}
+                {rutas.some(r => !r.seller_id) ? 'Rehacer las no asignadas' : 'Generar rutas'}
               </Button>
             )}
           </>
@@ -461,8 +474,9 @@ export default function TerritoryView() {
               surface
               options={[
                 { id: 'todos',     label: `Todos (${zona.sectores})` },
-                { id: 'libres',    label: `Sin asignar (${zona.sectores_libres})` },
-                { id: 'asignados', label: 'Asignados' },
+                ...Object.entries(ESTADO).map(([id, e]) => ({
+                  id, label: `${e.label} (${sectores.filter(s => s.zone_id === zona.id && s.estado === id).length})`,
+                })),
               ]}
               value={filtro}
               onChange={setFiltro}
@@ -476,7 +490,8 @@ export default function TerritoryView() {
             <div className="tv-stats">
               <span><b className="k-num">{num(total.objetivo)}</b> negocios objetivo</span>
               <span><b className="k-num">{total.sectores}</b> sectores</span>
-              <span><b className="k-num">{total.libres}</b> sin asignar</span>
+              <span><b className="k-num">{sectores.filter(s => s.estado === 'completo').length}</b> completados</span>
+              <span><b className="k-num">{sectores.filter(s => s.estado === 'en_curso').length}</b> en curso</span>
               <span><b className="k-num">{num(total.visitados)}</b> visitados</span>
             </div>
             <div style={{ flex: 1 }} />
@@ -530,11 +545,12 @@ export default function TerritoryView() {
               ) : zona ? (
                 <>
                   <span>Clic en un sector para abrirlo</span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <i style={{ width: 11, height: 11, borderRadius: 3, background: SIN_ASIGNAR, display: 'inline-block' }} />
-                    sin asignar
-                  </span>
-                  <span>El color es el del vendedor que lo trae</span>
+                  {Object.values(ESTADO).map(e => (
+                    <span key={e.label} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <i style={{ width: 11, height: 11, borderRadius: 3, background: e.color, display: 'inline-block' }} />
+                      {e.label}
+                    </span>
+                  ))}
                 </>
               ) : (
                 <span>Clic en una zona para ver sus 22 sectores · el orden Z1 a Z8 va de más a menos negocios por km²</span>
@@ -555,8 +571,8 @@ export default function TerritoryView() {
                     ? `${ruta.paradas} puertas · ${(ruta.metros / 1000).toFixed(1)} km a pie`
                     : `${num(sector.objetivo)} negocios · ${num(sector.con_tel)} con teléfono`)
                 : zona
-                  ? `${sectoresVisibles.length} de ${zona.sectores} · una semana de trabajo cada uno`
-                  : '8 zonas parejas · un mes de una célula de 5 vendedores'}
+                  ? `${sectoresVisibles.length} de ${zona.sectores} · una semana de un vendedor cada uno`
+                  : `${enCampo.length} vendedores en campo · ${enCampo.length * CONTACTOS_DIA} puertas al día`}
             </div>
             {sector && !ruta && (
               <div style={{ marginTop: 10 }}>
@@ -708,11 +724,12 @@ export default function TerritoryView() {
                       onClick={() => { setSectorAbierto(s.id); setSeleccion(s.id); setPestana('rutas') }}
                     >
                       <span className="tv-swatch"
-                            style={{ background: s.zona_color || SIN_ASIGNAR }} />
+                            style={{ background: ESTADO[s.estado].color }} />
                       <span style={{ flex: 1, minWidth: 0 }}>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <b style={{ fontSize: 14 }}>{s.code}</b>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <b style={{ fontSize: 14, whiteSpace: 'nowrap' }}>{s.code}</b>
                           <Pill>{num(s.objetivo)} negocios</Pill>
+                          {s.estado !== 'nuevo' && <Pill tone={ESTADO[s.estado].tone} icon={ESTADO[s.estado].icon}>{ESTADO[s.estado].label}</Pill>}
                           <Pill tone={diasDe(s.objetivo) > 7 ? 'coral' : undefined}>
                             {diasDe(s.objetivo)} {diasDe(s.objetivo) === 1 ? 'día' : 'días'}
                           </Pill>
@@ -720,7 +737,9 @@ export default function TerritoryView() {
                         <span style={{
                           display: 'block', fontSize: 12.5, color: 'var(--fg-secondary)', marginTop: 4,
                         }}>
-                          {num(s.con_tel)} con teléfono · {num(s.objetivo - s.visitados)} por tocar
+                          {num(s.objetivo - s.visitados)} por tocar
+                          {s.completed_at ? ` · completado ${relativeDay(localDateStr(new Date(s.completed_at))).toLowerCase()}`
+                            : s.ultima_visita ? ` · última visita ${relativeDay(localDateStr(new Date(s.ultima_visita))).toLowerCase()}` : ''}
                         </span>
                         <Avance visitados={s.visitados} objetivo={s.objetivo} />
                       </span>
@@ -745,9 +764,7 @@ export default function TerritoryView() {
                     <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <b style={{ fontSize: 14 }}>{z.code}</b>
                       <Pill>{num(z.objetivo)} negocios</Pill>
-                      {Number(z.sectores_libres) > 0 && (
-                        <Pill tone="coral">{z.sectores_libres} sin asignar</Pill>
-                      )}
+                      <Pill tone="success">{sectores.filter(s => s.zone_id === z.id && s.estado === 'completo').length}/{z.sectores} sectores</Pill>
                     </span>
                     <span style={{
                       display: 'block', fontSize: 12.5, color: 'var(--fg-secondary)',

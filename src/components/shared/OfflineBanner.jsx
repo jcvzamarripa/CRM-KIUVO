@@ -4,20 +4,18 @@ import useOnlineStatus from '../../hooks/useOnlineStatus'
 import { getQueue, getQueueCount, dequeue } from '../../lib/offlineQueue'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
 import { replayCheckIn, replayVisita } from '../../lib/checkin'
+import { resolverCliente } from '../../lib/clientes'
 
 // ── Sync de cotizaciones offline ──────────────────────────────────────────────
 async function syncQuote(item) {
   const { tempId, _sync, ...quoteHeader } = item.payload
-  const { prospectName, contactName, sellerName, paymentTerms, deliveryTime, items, visitId } = _sync || {}
+  const { prospectName, contactName, sellerName, paymentTerms, deliveryTime, items, visitId, negocio, phone, conIva } = _sync || {}
 
-  // Cotizó sin señal justo después de registrar la visita: el prospecto lo
-  // creó la base al sincronizarla, así que se busca por ahí.
-  if (!quoteHeader.prospect_id && visitId) {
-    const { data: visita } = await supabase
-      .from('visits').select('prospect_id').eq('id', visitId).maybeSingle()
-    if (!visita) throw new Error('La visita aún no se sincroniza')
-    quoteHeader.prospect_id = visita.prospect_id
-  }
+  quoteHeader.prospect_id = await resolverCliente({
+    prospectId: quoteHeader.prospect_id, visitId, nombre: prospectName, contacto: contactName,
+    telefono: phone, negocio, sellerId: quoteHeader.seller_id,
+  })
+  if (quoteHeader.prospect_id) quoteHeader.notes = null
 
   // 1. Número secuencial real
   const { data: lastNum } = await supabase
@@ -31,15 +29,17 @@ async function syncQuote(item) {
   const quoteNumber = (lastNum?.quote_number ?? 0) + 1
 
   // 2. Insertar cotización
-  const { data: quote, error: qErr } = await supabase
+  // El id lo puso el teléfono: si ya había llegado, no se duplica
+  const { error: qErr } = await supabase
     .from('quotes')
-    .insert({ ...quoteHeader, quote_number: quoteNumber })
-    .select()
-    .single()
-  if (qErr) throw new Error(qErr.message)
+    .insert({ ...quoteHeader, id: tempId, quote_number: quoteNumber })
+  if (qErr && qErr.code !== '23505') throw new Error(qErr.message || 'sin señal')
+  const quote = { id: tempId }
+  const { count: yaTiene } = await supabase
+    .from('quote_items').select('id', { count: 'exact', head: true }).eq('quote_id', tempId)
 
   // 3. Insertar partidas
-  if (items?.length) {
+  if (items?.length && !yaTiene) {
     await supabase.from('quote_items').insert(
       items.map(i => ({
         quote_id:     quote.id,
@@ -68,6 +68,7 @@ async function syncQuote(item) {
         items={items?.map(i => ({ ...i, discountPct: i.discountPct ?? 0 })) || []}
         date={new Date(item.timestamp)}
         paymentTerms={paymentTerms || ''}
+        conIva={conIva ?? true}
         deliveryTime={deliveryTime || ''}
         logoUrl={null}
       />
@@ -92,7 +93,11 @@ let enviando = false
 async function replayQueue() {
   if (enviando) return 0
   enviando = true
-  try { return await enviarCola() } finally { enviando = false }
+  try {
+    const n = await enviarCola()
+    if (n > 0) window.dispatchEvent(new Event('kiuvo:sincronizado'))
+    return n
+  } finally { enviando = false }
 }
 
 async function enviarCola() {

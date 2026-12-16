@@ -72,6 +72,8 @@ export default function SellerQuotesScreen({ onBack }) {
           sellerName={q.sellerName}
           items={pdfItems}
           date={q.createdAt ? new Date(q.createdAt) : new Date()}
+          conIva={q.conIva}
+          paymentTerms={q.pago}
           logoUrl={logoDataUrl}
         />
       ).toBlob()

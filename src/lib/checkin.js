@@ -62,6 +62,28 @@ export function esFallaDeRed(e) {
   return estado >= 500 || (!e?.code && !estado)
 }
 
+/** ¿Contesta el servidor? Respuesta en 2.5 s o se trabaja sin señal. */
+export async function haySenal() {
+  if (!navigator.onLine) return false
+  try {
+    const r = await conLimite(
+      fetch(`${import.meta.env.VITE_SUPABASE_URL}/auth/v1/health`, { cache: 'no-store' }), 2500)
+    return r.status < 500
+  } catch { return false }
+}
+
+/**
+ * Con señal mala una petición puede quedarse colgada medio minuto. Pasado el
+ * límite se trata como sin señal; repetir después es seguro porque los ids
+ * los pone el teléfono.
+ */
+export function conLimite(promesa, ms) {
+  return Promise.race([
+    promesa,
+    new Promise((_, rechazar) => setTimeout(() => rechazar(new Error('sin señal')), ms)),
+  ])
+}
+
 /**
  * Sube la foto y registra la visita. La base crea en una sola operación la
  * visita, el prospecto en el embudo y la cita o tarea. Repetirla es seguro.

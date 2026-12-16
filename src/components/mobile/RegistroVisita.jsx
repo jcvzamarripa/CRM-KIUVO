@@ -2,13 +2,13 @@ import React, { useState, useEffect, useRef, Suspense, lazy } from 'react'
 import { Sheet, Button, Chip, Pill, Label } from '../ui'
 import { GpsTile, PhotoTile, ResultView } from './CheckInModal'
 import { useAuth } from '../../contexts/AuthContext'
-import { supabase, isSupabaseConfigured } from '../../lib/supabase'
+import { isSupabaseConfigured } from '../../lib/supabase'
 import { getPosition, distanceM, fmtDistance } from '../../lib/geo'
 import { pickPhoto, compressImage } from '../../lib/photo'
-import { sendVisita, queueVisita, esFallaDeRed } from '../../lib/checkin'
+import { sendVisita, queueVisita, esFallaDeRed, conLimite, haySenal } from '../../lib/checkin'
 import { localDateStr, addDays, relativeDay } from '../../lib/dates'
 import { siguientePaso, telefono10 } from '../../lib/siguiente'
-import { RESULTADOS, RESULTADO_POR_ID, MOTIVOS } from '../../lib/resultados'
+import { RESULTADOS, RESULTADO_POR_ID, MOTIVOS, ABRE } from '../../lib/resultados'
 
 const QuoteModal = lazy(() => import('./QuoteModal'))
 
@@ -18,7 +18,6 @@ const CUANDO = [
   { label: 'En 3 días', days: 3 }, { label: 'En 1 semana', days: 7 },
 ]
 const HORAS = [['10:00', '10 am'], ['12:00', '12 pm'], ['16:00', '4 pm'], ['18:00', '6 pm']]
-const TURNOS = [['manana', 'Mañana'], ['tarde', 'Tarde'], ['noche', 'Noche']]
 
 // Fecha propuesta, para no pedir un toque que casi siempre es el mismo
 const DIAS = { volver: 1, no_estaba: 1, cotizacion: 3 }
@@ -86,8 +85,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   const [enviando, setEnviando] = useState(false)
   const [error,    setError]    = useState('')
   const [result,   setResult]   = useState(null)
-  const [turnos,   setTurnos]   = useState([])
-  const [avisoTurno, setAvisoTurno] = useState('')
+  const [abre,     setAbre]     = useState(null)
   const urlRef = useRef(null)
   const detalleRef = useRef(null)
 
@@ -124,13 +122,14 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   }
 
   const llevaFecha  = outcome === 'cita' || DIAS[outcome] != null
-  const pideDatos   = outcome && outcome !== 'no_interesa'
+  const pideDatos   = outcome && outcome !== 'no_interesa' && outcome !== 'cerrado'
   const abreCotizar = outcome === 'cotizacion' || outcome === 'venta'
 
   const falta = []
   if (!corrige && !photo) falta.push('toma la foto')
   if (!outcome) falta.push('elige qué sigue')
   if (outcome === 'no_interesa' && !motivo) falta.push('indica el motivo')
+  if (outcome === 'cerrado' && !abre) falta.push('di cuándo abre')
   if (llevaFecha && !fecha) falta.push('elige el día')
   if (outcome === 'cita' && !hora) falta.push('elige la hora')
   if (!corrige && gps.status === 'loading') falta.push('espera la ubicación')
@@ -148,6 +147,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
       visit_id:    visitId,
       outcome,
       loss_reason: outcome === 'no_interesa' ? motivo : null,
+      abre:        outcome === 'cerrado' ? abre : null,
       notes:       nota.trim() || null,
       date:        llevaFecha ? fecha : null,
       time:        outcome === 'cita' ? hora : null,
@@ -162,8 +162,8 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
 
     let res
     try {
-      if (!isSupabaseConfigured || !navigator.onLine) throw new Error('sin señal')
-      res = { offline: false, ...(await sendVisita(envio)) }
+      if (!isSupabaseConfigured || !(await haySenal())) throw new Error('sin señal')
+      res = { offline: false, ...(await conLimite(sendVisita(envio), 20000)) }
     } catch (e) {
       if (!esFallaDeRed(e)) {
         setError(e.message || 'No se pudo guardar')
@@ -193,17 +193,12 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
     onCotizar({ prospectId, venta, visitId, contacto: contacto.trim(), telefono: telefono.trim() })
   }
 
-  async function guardarTurno() {
-    const { error: err } = await supabase.rpc('corregir_turno', { p_business_id: lugar.business_id, p_turnos: turnos })
-    setAvisoTurno(err ? err.message : 'Horario corregido. Gracias.')
-    if (!err) setTurnos([])
-  }
-
   if (result) {
     const r = RESULTADO_POR_ID[outcome]
     const dia = fecha && relativeDay(fecha).toLowerCase()
     const texto = outcome === 'cita' ? `Cita agendada: ${dia} a las ${hora}.`
       : outcome === 'no_interesa' ? 'Listo, no te lo volvemos a poner.'
+      : outcome === 'cerrado' ? (abre === 'no_existe' ? 'Lo quitamos del directorio.' : 'Reservado: te aparece en otra ruta a la hora que abre.')
       : llevaFecha ? `Te lo recordamos: ${dia}.` : ''
     return (
       <Sheet title="Listo" onClose={onCerrar} footer={
@@ -244,6 +239,9 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
         {[direccion, lugar.colonia].filter(Boolean).join(', ') || 'Se guarda con tu ubicación actual'}
       </div>
       {lugar.giro && <div style={{ fontSize: 13, color: 'var(--fg-tertiary)', marginTop: 4 }}>{lugar.giro}</div>}
+      {/^(51|101|251)/.test(lugar.tamano || '') && (
+        <div style={{ marginTop: 10 }}><Pill tone="lilac" icon="building-store">Empresa grande · {lugar.tamano}</Pill></div>
+      )}
       {paso && <div style={{ marginTop: 10 }}><Pill tone={paso.tone} icon={paso.icon}>{paso.texto}</Pill></div>}
       <div style={{ display: 'flex', gap: 8, margin: '12px 0 20px', flexWrap: 'wrap' }}>
         {mapa && (
@@ -328,6 +326,15 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
               </>
             )}
 
+            {outcome === 'cerrado' && (
+              <>
+                <Label>¿Cuándo abre?</Label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 22 }}>
+                  {ABRE.map(a => <Chip key={a.id} selected={abre === a.id} onClick={() => setAbre(a.id)}>{a.label}</Chip>)}
+                </div>
+              </>
+            )}
+
             {pideDatos && (
               <>
                 <Label>{outcome === 'cotizacion' ? '¿A quién se la mandas?' : outcome === 'no_estaba' ? '¿Por quién preguntas?' : '¿Con quién hablaste?'}</Label>
@@ -349,21 +356,6 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
         </>
       )}
 
-      {lugar.business_id && (
-        <details style={{ marginTop: 20 }}>
-          <summary style={{ fontSize: 14, fontWeight: 600, color: 'var(--fg-secondary)', padding: '10px 0', cursor: 'pointer' }}>
-            ¿Abre a otra hora?
-          </summary>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
-            {TURNOS.map(([id, t]) => (
-              <Chip key={id} selected={turnos.includes(id)}
-                onClick={() => setTurnos(v => v.includes(id) ? v.filter(x => x !== id) : [...v, id])}>{t}</Chip>
-            ))}
-          </div>
-          {turnos.length > 0 && <Button variant="soft" block style={{ marginTop: 12 }} onClick={guardarTurno}>Guardar horario</Button>}
-          {avisoTurno && <div style={{ marginTop: 10, fontSize: 14 }}>{avisoTurno}</div>}
-        </details>
-      )}
     </Sheet>
   )
 }

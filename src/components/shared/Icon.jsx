@@ -65,7 +65,7 @@ import {
   // Campo: check-in y tareas
   IconMapPinCheck, IconCurrentLocation, IconCloudOff, IconFileInvoice, IconRefresh,
   IconListCheck, IconUserOff, IconThumbDown, IconRotateClockwise, IconCash,
-  IconCalendarTime, IconPhoto, IconStar,
+  IconCalendarTime, IconPhoto, IconStar, IconLock,
 } from '@tabler/icons-react'
 
 const ICON_MAP = {
@@ -205,6 +205,7 @@ const ICON_MAP = {
   'calendar-time':      IconCalendarTime,
   'photo':              IconPhoto,
   'star':               IconStar,
+  'lock':               IconLock,
 }
 
 export default function Icon({ name, size = 18, color, style }) {

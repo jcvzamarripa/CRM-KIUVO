@@ -51,13 +51,13 @@ function useSellerDashboard(sellerId, refreshKey) {
         .eq('owner_id', sellerId).is('archived_at', null).lt('last_contact_at', days30ago),
       supabase.from('prospects').select('id', count)
         .eq('owner_id', sellerId).is('archived_at', null).lt('next_at', dayStartISO(addDays(1))),
-      supabase.from('v_mi_ruta').select('paradas')
+      supabase.from('v_mi_ruta').select('paradas, reserva')
         .eq('seller_id', sellerId).eq('fecha', localDateStr()).neq('status', 'cancelada'),
     ])
 
     const visits = visitsRes.data || []
     const atRisk = atRiskRes.data || []
-    const puertasHoy = (rutaRes.data || []).reduce((n, r) => n + Number(r.paradas), 0)
+    const puertasHoy = (rutaRes.data || []).filter(r => !r.reserva).reduce((n, r) => n + Number(r.paradas), 0)
 
     setData({
       monthlySales: (salesRes.data || []).reduce((s, r) => s + Number(r.total || 0), 0),

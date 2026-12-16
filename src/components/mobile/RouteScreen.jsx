@@ -4,6 +4,7 @@ import { Card, Pill, Button, Chip, Empty, Bone, Segmented, ProgressBar } from '.
 import RegistroVisita from './RegistroVisita'
 import { useMiRuta } from '../../hooks/useMiRuta'
 import { RESULTADOS, RESULTADO_POR_ID, pinHtml } from '../../lib/resultados'
+import { localDateStr, relativeDay } from '../../lib/dates'
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 const TURNOS = {
@@ -235,6 +236,7 @@ export default function RouteScreen() {
     (filtro === 'pendientes' && p.status !== 'hecha') ||
     (filtro === 'hechas'     && p.status === 'hecha'))
 
+  const otraRuta = rutas.find(r => r.id !== rutaId && r.status !== 'terminada' && r.fecha <= localDateStr())
   const hechas = paradas.filter(p => p.status === 'hecha').length
   const t = ruta && TURNOS[ruta.turno]
 
@@ -345,7 +347,7 @@ export default function RouteScreen() {
             <div style={{ padding: '12px 14px 0', display: 'flex', gap: 8, overflowX: 'auto' }}>
               {rutas.map(r => (
                 <Chip key={r.id} selected={r.id === rutaId} onClick={() => setRutaId(r.id)}>
-                  {r.titulo.replace(/^.*·\s*/, '')}
+                  {r.reserva ? r.titulo : relativeDay(r.fecha)}{r.reserva && r.fecha !== localDateStr() ? ` · ${relativeDay(r.fecha).toLowerCase()}` : ''}
                 </Chip>
               ))}
             </div>
@@ -369,9 +371,12 @@ export default function RouteScreen() {
           <div style={{ padding: '8px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
             {visibles.length === 0 ? (
               <Empty icon="circle-check">
-                {filtro === 'pendientes'
-                  ? '¡Terminaste la ruta de hoy!'
-                  : 'Nada que mostrar aquí'}
+                {filtro === 'pendientes' ? '¡Terminaste esta ruta!' : 'Nada que mostrar aquí'}
+                {filtro === 'pendientes' && otraRuta && (
+                  <div style={{ marginTop: 14 }}>
+                    <Button onClick={() => setRutaId(otraRuta.id)}>{otraRuta.titulo} · {otraRuta.paradas - otraRuta.hechas} por tocar</Button>
+                  </div>
+                )}
               </Empty>
             ) : visibles.map(p => {
               const hecha = p.status === 'hecha'

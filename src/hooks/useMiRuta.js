@@ -17,6 +17,10 @@ function leerCache(userId) {
   } catch { /* ilegible: se ignora */ }
   return { userId, rutas: [], paradas: {} }
 }
+/** Puertas de la ruta ya descargadas: sirven sin señal. */
+export function paradasGuardadas(userId) {
+  return Object.values(leerCache(userId).paradas).flat()
+}
 function guardarCache(userId, cambio) {
   try {
     const base = leerCache(userId)
@@ -41,9 +45,24 @@ export function useMiRuta() {
   const [loading,  setLoading]  = useState(true)
   const [error,    setError]    = useState(null)
 
+  // La de hoy; si no hay, la primera que siga pendiente
+  const mostrar = useCallback(lista => {
+    setRutas(lista)
+    const d = hoy()
+    const elegida =
+      lista.find(r => r.fecha === d && r.status !== 'terminada' && !r.reserva) ||
+      lista.find(r => r.fecha === d && r.status !== 'terminada') ||
+      lista.find(r => r.status !== 'terminada') ||
+      lista[0]
+    setRutaId(prev => (lista.some(r => r.id === prev) ? prev : elegida?.id || null))
+  }, [])
+
   const cargarRutas = useCallback(async () => {
     if (!isSupabaseConfigured) { setLoading(false); return }
-    setLoading(true); setError(null)
+    setError(null)
+    // Primero lo del teléfono: sin señal, la red tarda en decir que no
+    const deAntes = leerCache(userId).rutas
+    if (deAntes.length) { mostrar(deAntes); setLoading(false) } else setLoading(true)
 
     const { data, error: err } = await supabase
       .from('v_mi_ruta')
@@ -55,25 +74,33 @@ export function useMiRuta() {
     if (err && !guardadas.length) { setError(err.message); setLoading(false); return }
 
     const lista = err ? guardadas : data || []
-    if (!err) guardarCache(userId, () => ({ rutas: lista }))
-    setRutas(lista)
-
-    // La de hoy; si no hay, la primera que siga pendiente
-    const d = hoy()
-    const elegida =
-      lista.find(r => r.fecha === d && r.status !== 'terminada') ||
-      lista.find(r => r.status !== 'terminada') ||
-      lista[0]
-    setRutaId(prev => prev || elegida?.id || null)
+    if (!err) {
+      // Se olvidan las rutas que ya no le tocan
+      const vigentes = new Set(lista.map(r => r.id))
+      guardarCache(userId, b => ({
+        rutas: lista,
+        paradas: Object.fromEntries(Object.entries(b.paradas).filter(([id]) => vigentes.has(id))),
+      }))
+    }
+    mostrar(lista)
     setLoading(false)
-  }, [userId])
+  }, [userId, mostrar])
 
   useEffect(() => { cargarRutas() }, [cargarRutas])
+
+  const [vuelta, setVuelta] = useState(0)
+  useEffect(() => {
+    const alSincronizar = () => { cargarRutas(); setVuelta(v => v + 1) }
+    window.addEventListener('kiuvo:sincronizado', alSincronizar)
+    return () => window.removeEventListener('kiuvo:sincronizado', alSincronizar)
+  }, [cargarRutas])
 
   // Las paradas de la ruta elegida, en orden de caminata
   useEffect(() => {
     if (!rutaId || !isSupabaseConfigured) { setParadas([]); return }
     let vigente = true
+    const guardadasYa = leerCache(userId).paradas[rutaId]
+    if (guardadasYa) setParadas(guardadasYa)
     supabase
       .from('v_paradas')
       .select('*')
@@ -94,17 +121,19 @@ export function useMiRuta() {
         if (!err) guardarCache(userId, b => ({ paradas: { ...b.paradas, [rutaId]: lista } }))
       })
     return () => { vigente = false }
-  }, [rutaId, userId])
+  }, [rutaId, userId, vuelta])
 
   /** Refleja en pantalla una parada que RegistroVisita ya guardó. */
   const aplicarRegistro = useCallback((stopId, cambios) => {
     if (!stopId) return
     const aplicar = lista => lista.map(p => (p.id === stopId ? { ...p, ...cambios } : p))
     setParadas(aplicar)
+    // Un cerrado abre (o alarga) la ruta de la tarde o la noche
+    if (cambios.outcome === 'cerrado') cargarRutas()
     guardarCache(userId, b => ({
       paradas: { ...b.paradas, [rutaId]: aplicar(b.paradas[rutaId] || []) },
     }))
-  }, [rutaId, userId])
+  }, [rutaId, userId, cargarRutas])
 
   const ruta = rutas.find(r => r.id === rutaId) || null
 

@@ -29,7 +29,7 @@ const KIND_LABELS = {
 
 const OUTCOME_LABELS = {
   no_estaba: 'No estaba el encargado', volver: 'Pidió que regrese', cita: 'Agendó cita',
-  cotizacion: 'Pidió cotización', venta: 'Venta cerrada', no_interesa: 'No le interesa',
+  cotizacion: 'Pidió cotización', venta: 'Venta cerrada', no_interesa: 'No le interesa', cerrado: 'Estaba cerrado',
 }
 
 function verificationText(v) {

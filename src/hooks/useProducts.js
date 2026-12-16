@@ -22,6 +22,13 @@ function setCachedProducts(data) {
   try { localStorage.setItem(PRODUCTS_CACHE_KEY, JSON.stringify(data)) } catch {}
 }
 
+/** Baja el catálogo al abrir la app, para cotizar aunque después no haya señal. */
+export async function precargarCatalogo() {
+  if (!supabase) return
+  const { data } = await supabase.from('products').select('*').eq('active', true).order('name')
+  if (data?.length) setCachedProducts(data)
+}
+
 export function useProducts() {
   const [products, setProducts] = useState(() => getCachedProducts() ?? [])
   const [loading,  setLoading]  = useState(true)

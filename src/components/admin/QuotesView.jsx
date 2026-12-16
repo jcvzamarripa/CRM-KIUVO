@@ -413,6 +413,8 @@ export default function QuotesView() {
           sellerName={quote.seller_full_name}
           items={pdfItems}
           date={quote.createdAt ? new Date(quote.createdAt) : new Date()}
+          conIva={quote.conIva ?? true}
+          paymentTerms={quote.pago}
           logoUrl={logoDataUrl}
         />
       ).toBlob()
@@ -437,6 +439,8 @@ export default function QuotesView() {
       id:               q.id,
       shortId:          q.shortId,
       prospect:         q.prospectName,
+      conIva:           q.conIva,
+      pago:             q.pago,
       seller:           q.sellerInit,
       seller_color:     q.sellerColor,
       seller_full_name: q.sellerName,
