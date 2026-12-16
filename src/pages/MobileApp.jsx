@@ -1,5 +1,6 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react'
 import { useNotifications } from '../hooks/useNotifications'
+import { useGoogleCalendar } from '../hooks/useGoogleCalendar'
 import ErrorBoundary from '../components/shared/ErrorBoundary'
 import BottomNav from '../components/mobile/BottomNav'
 import Dashboard from '../components/mobile/Dashboard'
@@ -68,6 +69,10 @@ export default function MobileApp({ dark, onToggleDark }) {
   const [masSubScreen,   setMasSubScreen]   = useState(null)  // null | 'perfil' | 'cotizaciones'
   const { profile, signOut } = useAuth()
   const notifications = useNotifications()
+  const google = useGoogleCalendar()
+
+  // Al regresar de dar el permiso, el resultado se ve en la agenda
+  useEffect(() => { if (google.aviso) setScreen('agenda') }, [google.aviso])
 
   useEffect(() => { precargarCatalogo() }, [])
   useEffect(() => {
@@ -127,6 +132,7 @@ export default function MobileApp({ dark, onToggleDark }) {
     content = <MapScreen />
   else if (screen === 'agenda')
     content = <AgendaScreen
+      google={google}
       pendingEvent={agendaEvent}
       onClearPending={() => setAgendaEvent(null)}
       prefillEvent={agendaPrefill}

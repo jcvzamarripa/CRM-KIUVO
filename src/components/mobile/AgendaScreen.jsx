@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import Icon from '../shared/Icon'
 import { Button, IconButton, Card, Pill, Chip, Sheet, Label, Segmented, Empty, Bone } from '../ui'
 import { STAGE_BY_ID } from '../../constants/stages'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
+import { urlGoogleCalendar } from '../../lib/googleCalendar'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -18,8 +19,6 @@ const EVENT_TYPES = [
 ]
 const TYPE_BY_ID = Object.fromEntries(EVENT_TYPES.map(t => [t.id, t]))
 
-const GC_TOKEN_KEY     = 'kiuvo_gc_token'
-const GC_CONNECTED_KEY = 'kiuvo_gc_connected'
 const NOTIFIED_KEY     = 'kiuvo_notified_ids'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -513,7 +512,7 @@ function AddEventModal({ initialDate, prefill, onSave, onClose }) {
 
 // ─── EventDetailSheet ─────────────────────────────────────────────────────────
 
-function EventDetailSheet({ event, onClose, onDelete }) {
+function EventDetailSheet({ event, onClose, onDelete, enGoogle }) {
   const type  = TYPE_BY_ID[event.type] || TYPE_BY_ID.other
   const stage = event.stage ? STAGE_BY_ID[event.stage] : null
   const { hh, ampm } = fmtTime(event.date)
@@ -570,37 +569,22 @@ function EventDetailSheet({ event, onClose, onDelete }) {
           </div>
         )}
       </Card>
+
+      {event.source === 'local' && !enGoogle && (
+        <Button variant="outline" block size="lg" onClick={() => window.open(urlGoogleCalendar(event, type.label), '_blank')} style={{ marginTop: 14 }}>
+          <GoogleColorIcon size={20} /> Agregar a Google Calendar
+        </Button>
+      )}
     </Sheet>
   )
 }
 
 // ─── GoogleConnectSheet ───────────────────────────────────────────────────────
 
-function GoogleConnectSheet({ connected, onConnect, onDisconnect, onClose, loading }) {
-  const hasClientId = !!import.meta.env.VITE_GOOGLE_CLIENT_ID
-
+function GoogleConnectSheet({ connected, onConnect, onDisconnect, onClose }) {
   return (
     <Sheet title="Google Calendar" onClose={onClose}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {!hasClientId && (
-          <div style={{ padding: 16, background: 'var(--warning-bg)', color: 'var(--warning-fg)', borderRadius: 'var(--r-lg)' }}>
-            <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 6 }}>Configuración requerida</div>
-            <div style={{ fontSize: 14, lineHeight: 1.6 }}>
-              Agrega tu Client ID en el archivo <code style={{ fontFamily: 'monospace', background: 'rgba(0,0,0,0.1)', padding: '1px 5px', borderRadius: 4 }}>.env</code>:
-            </div>
-            <div style={{ marginTop: 8, padding: '10px 12px', background: 'var(--ink)', color: 'var(--accent)', borderRadius: 'var(--r-md)', fontFamily: 'monospace', fontSize: 13, wordBreak: 'break-all' }}>
-              VITE_GOOGLE_CLIENT_ID=tu_client_id
-            </div>
-            <div style={{ fontSize: 13, marginTop: 10, lineHeight: 1.6, whiteSpace: 'pre-line' }}>
-              1. Ve a <strong>console.cloud.google.com</strong>{'\n'}
-              2. APIs y Servicios → Credenciales{'\n'}
-              3. Crear → ID de cliente OAuth 2.0{'\n'}
-              4. Tipo: Aplicación web{'\n'}
-              5. Activa la <strong>Google Calendar API</strong>
-            </div>
-          </div>
-        )}
-
         {connected ? (
           <>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 16, background: 'var(--success-bg)', color: 'var(--success-fg)', borderRadius: 'var(--r-lg)' }}>
@@ -609,38 +593,34 @@ function GoogleConnectSheet({ connected, onConnect, onDisconnect, onClose, loadi
               </div>
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 16, fontWeight: 600 }}>Conectado</div>
-                <div style={{ fontSize: 14, marginTop: 1 }}>Sincronizando tu Google Calendar</div>
+                <div style={{ fontSize: 14, marginTop: 1 }}>Tus citas se pasan solas a tu Google Calendar</div>
               </div>
               <Icon name="check" size={22} />
             </div>
             <Button variant="danger" block size="lg" onClick={onDisconnect}>Desconectar Google Calendar</Button>
           </>
         ) : (
-          <button onClick={onConnect} disabled={loading} className="k-card" style={{
+          <button onClick={onConnect} className="k-card" style={{
             width: '100%', textAlign: 'left', minHeight: 76,
             display: 'flex', alignItems: 'center', gap: 12,
-            opacity: loading ? 0.7 : 1,
           }}>
             <div style={{ width: 48, height: 48, borderRadius: '50%', background: 'var(--bg-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              {loading
-                ? <span className="k-spin" style={{ display: 'inline-flex' }}><Icon name="loader-2" size={24} color="var(--fg-secondary)" /></span>
-                : <GoogleColorIcon size={24} />
-              }
+              <GoogleColorIcon size={24} />
             </div>
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: 16, fontWeight: 600 }}>
-                {loading ? 'Conectando...' : 'Conectar Google Calendar'}
+                Conectar Google Calendar
               </div>
               <div style={{ fontSize: 14, color: 'var(--fg-secondary)', marginTop: 1 }}>
-                Importa eventos y recibe avisos en tu celular
+                Das permiso una sola vez y se queda conectado
               </div>
             </div>
-            {!loading && <Icon name="chevron-right" size={20} color="var(--fg-tertiary)" />}
+            <Icon name="chevron-right" size={20} color="var(--fg-tertiary)" />
           </button>
         )}
 
         <div style={{ padding: 14, background: 'var(--bg-secondary)', borderRadius: 'var(--r-md)', fontSize: 13, color: 'var(--fg-secondary)', lineHeight: 1.6 }}>
-          Al conectar, KIUVO CRM puede leer y crear eventos en tu Google Calendar. Los eventos se sincronizan solo en este dispositivo.
+          KIUVO CRM pasa tus citas a tu Google Calendar y te muestra aquí tus otros eventos. Solo tú los ves. Puedes desconectarlo cuando quieras.
         </div>
       </div>
     </Sheet>
@@ -692,30 +672,28 @@ function mockAgendaToEvent(a) {
   }
 }
 
-export default function AgendaScreen({ pendingEvent, onClearPending, prefillEvent, onClearPrefill }) {
+export default function AgendaScreen({ pendingEvent, onClearPending, prefillEvent, onClearPrefill, google }) {
   const { user } = useAuth()
+  const gcConnected = google.conectado
   const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0)
 
   const [selected,       setSelected]       = useState(new Date())
   const [viewYear,       setViewYear]       = useState(new Date().getFullYear())
   const [viewMonth,      setViewMonth]      = useState(new Date().getMonth())
   const [showMonthPick,  setShowMonthPick]  = useState(false)
-  const [events,         setEvents]         = useState([])
+  const [locales,        setEvents]         = useState([])
   const [loading,        setLoading]        = useState(true)
   const [filter,         setFilter]         = useState('all')
   const [showAdd,        setShowAdd]        = useState(false)
   const [addPrefill,     setAddPrefill]     = useState(null)
   const [showGoogle,     setShowGoogle]     = useState(false)
   const [showDetail,     setShowDetail]     = useState(null)
-  const [gcConnected,    setGcConnected]    = useState(() => localStorage.getItem(GC_CONNECTED_KEY) === 'true')
-  const [gcToken,        setGcToken]        = useState(() => localStorage.getItem(GC_TOKEN_KEY) || null)
-  const [gcLoading,      setGcLoading]      = useState(false)
-  const [syncError,      setSyncError]      = useState(null)
   const [saveError,      setSaveError]      = useState(null)
   const [notifOk,        setNotifOk]        = useState(() => {
     try { return typeof Notification !== 'undefined' && Notification.permission === 'granted' }
     catch { return false }
   })
+  const events = useMemo(() => [...locales, ...(google.eventos || [])], [locales, google.eventos])
   const notifiedRef = useRef(new Set(JSON.parse(localStorage.getItem(NOTIFIED_KEY) || '[]')))
 
   // ── Load from Supabase (tabla agenda_events) ─────────────────────
@@ -737,10 +715,7 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
       console.warn('[AgendaScreen] load error:', error.message, error.code)
       setSaveError(`Error al cargar eventos: ${error.message}`)
     }
-    setEvents(prev => [
-      ...(data ?? []).map(normalize),
-      ...prev.filter(e => e.source === 'google'),
-    ])
+    setEvents((data ?? []).map(normalize))
     setLoading(false)
   }, [user.id])
 
@@ -821,54 +796,6 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
     return () => clearInterval(id)
   }, [notifOk, events])
 
-  // ── Google Calendar sync ──────────────────────────────────────────
-  useEffect(() => {
-    if (gcConnected && gcToken) doSync(gcToken)
-  }, []) // eslint-disable-line
-
-  async function doSync(token) {
-    try {
-      const from = new Date(); from.setDate(from.getDate() - 7)
-      const to   = new Date(); to.setDate(to.getDate() + 30)
-      const { fetchEvents: gcFetch } = await import('../../lib/googleCalendar')
-      const googleEvs = await gcFetch(token, 'primary', from, to)
-      setEvents(prev => [...prev.filter(e => e.source === 'local'), ...googleEvs])
-      setSyncError(null)
-    } catch (err) {
-      if (/401|403/.test(err.message)) {
-        setGcConnected(false); setGcToken(null)
-        localStorage.removeItem(GC_TOKEN_KEY); localStorage.removeItem(GC_CONNECTED_KEY)
-      }
-      setSyncError('No se pudo sincronizar Google Calendar')
-    }
-  }
-
-  async function handleGoogleConnect() {
-    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
-    if (!clientId) { setSyncError('Configura VITE_GOOGLE_CLIENT_ID en .env'); return }
-    setGcLoading(true)
-    try {
-      const { initGoogleAuth, requestToken } = await import('../../lib/googleCalendar')
-      await initGoogleAuth()
-      const token = await requestToken(clientId)
-      setGcToken(token); setGcConnected(true)
-      localStorage.setItem(GC_TOKEN_KEY, token); localStorage.setItem(GC_CONNECTED_KEY, 'true')
-      setShowGoogle(false)
-      await doSync(token)
-    } catch (err) {
-      setSyncError('Error al conectar: ' + (err.message || 'Inténtalo de nuevo'))
-    } finally {
-      setGcLoading(false)
-    }
-  }
-
-  function handleGoogleDisconnect() {
-    setGcConnected(false); setGcToken(null)
-    localStorage.removeItem(GC_TOKEN_KEY); localStorage.removeItem(GC_CONNECTED_KEY)
-    setEvents(prev => prev.filter(e => e.source === 'local'))
-    setShowGoogle(false)
-  }
-
   async function handleRequestNotif() {
     if (!('Notification' in window)) return
     const perm = await Notification.requestPermission()
@@ -916,12 +843,6 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
       setSaveError(`No se pudo guardar el evento: ${error.message}`)
       // Revertir el optimista
       setEvents(prev => prev.filter(e => e.id !== ev.id))
-    }
-
-    if (gcConnected && gcToken) {
-      import('../../lib/googleCalendar').then(({ createEvent }) =>
-        createEvent(gcToken, 'primary', ev).catch(() => {})
-      )
     }
   }
 
@@ -1010,14 +931,14 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
           style={{ minHeight: 44, background: 'var(--surface)' }}>
           Hoy
         </Button>
-        <button onClick={() => setShowGoogle(true)} title="Google Calendar" className="k-btn k-btn--sm" style={{
+        {google.disponible && <button onClick={() => setShowGoogle(true)} title="Google Calendar" className="k-btn k-btn--sm" style={{
           minHeight: 44,
           background: gcConnected ? 'var(--success-bg)' : 'var(--surface)',
           color: gcConnected ? 'var(--success-fg)' : 'var(--fg)',
         }}>
           {gcConnected ? <Icon name="calendar-check" size={18} /> : <GoogleColorIcon size={18} />}
           {gcConnected ? 'Google conectado' : 'Google Calendar'}
-        </button>
+        </button>}
       </div>
 
       {/* ── Save error ── */}
@@ -1031,11 +952,11 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
         </div>
       )}
 
-      {/* ── Sync error ── */}
-      {syncError && (
+      {/* ── Aviso de Google ── */}
+      {google.aviso && (
         <div style={{ margin: '0 14px 8px', padding: '6px 8px 6px 16px', background: 'var(--warning-bg)', color: 'var(--warning-fg)', borderRadius: 'var(--r-md)', fontSize: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ flex: 1 }}>{syncError}</span>
-          <button onClick={() => setSyncError(null)} aria-label="Cerrar aviso" style={{ width: 44, height: 44, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="x" size={18} /></button>
+          <span style={{ flex: 1 }}>{google.aviso}</span>
+          <button onClick={google.quitarAviso} aria-label="Cerrar aviso" style={{ width: 44, height: 44, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="x" size={18} /></button>
         </div>
       )}
 
@@ -1088,7 +1009,7 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
         </Card>
       )}
 
-      {!gcConnected && (
+      {google.disponible && !gcConnected && (
         <button onClick={() => setShowGoogle(true)} className="k-card" style={{
           width: 'calc(100% - 28px)', margin: '10px 14px 0', minHeight: 72,
           display: 'flex', alignItems: 'center', gap: 12, textAlign: 'left',
@@ -1096,7 +1017,7 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
           <span className="k-iconbtn k-iconbtn--soft"><GoogleColorIcon size={22} /></span>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 16, fontWeight: 600 }}>Conectar Google Calendar</div>
-            <div style={{ fontSize: 13, color: 'var(--fg-secondary)', marginTop: 1 }}>Sincroniza y recibe notificaciones en tu celular</div>
+            <div style={{ fontSize: 13, color: 'var(--fg-secondary)', marginTop: 1 }}>Das permiso una sola vez y tus citas se pasan solas</div>
           </div>
           <Icon name="chevron-right" size={20} color="var(--fg-tertiary)" />
         </button>
@@ -1110,8 +1031,8 @@ export default function AgendaScreen({ pendingEvent, onClearPending, prefillEven
 
       {/* ── Modals ── */}
       {showAdd       && <AddEventModal      initialDate={selected}  prefill={addPrefill} onSave={handleAddEvent} onClose={() => { setShowAdd(false); setAddPrefill(null) }}    />}
-      {showGoogle    && <GoogleConnectSheet connected={gcConnected} onConnect={handleGoogleConnect} onDisconnect={handleGoogleDisconnect} onClose={() => setShowGoogle(false)} loading={gcLoading} />}
-      {showDetail    && <EventDetailSheet   event={showDetail}      onDelete={handleDeleteEvent}   onClose={() => setShowDetail(null)}  />}
+      {showGoogle    && <GoogleConnectSheet connected={gcConnected} onConnect={google.conectar} onDisconnect={() => { google.desconectar(); setShowGoogle(false) }} onClose={() => setShowGoogle(false)} />}
+      {showDetail    && <EventDetailSheet   event={showDetail} enGoogle={gcConnected}      onDelete={handleDeleteEvent}   onClose={() => setShowDetail(null)}  />}
       {showMonthPick && <MonthYearPicker    year={viewYear} month={viewMonth} onClose={() => setShowMonthPick(false)} onSelect={(y, m) => { setViewYear(y); setViewMonth(m) }} />}
     </div>
   )
