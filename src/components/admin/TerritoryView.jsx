@@ -7,8 +7,9 @@ import { useTerritory } from '../../hooks/useTerritory'
 import { useSellers } from '../../hooks/useSellers'
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
-// La meta es de 30 a 40 contactos diarios por vendedor; 35 es el centro.
-const CONTACTOS_DIA = 35
+// Puertas por vendedor al día: mínimo 35, ideal 40.
+const CONTACTOS_DIA = 40
+const diasDe = objetivo => Math.max(1, Math.round(objetivo / CONTACTOS_DIA))
 const SIN_ASIGNAR   = '#9A9890'   // gris para lo que nadie trae
 
 // El DENUE no trae horarios, así que el turno se deduce del giro y el
@@ -241,9 +242,10 @@ function Avance({ visitados, objetivo }) {
 export default function TerritoryView() {
   const {
     zonas, sectores, loading, error, reload, asignarSector,
-    cargarNegocios, cargarRutas, cargarParadas, generarRutas, asignarRuta,
+    cargarNegocios, cargarRutas, cargarParadas, generarRutas, asignarRuta, primerDiaLibre,
   } = useTerritory()
   const { sellers } = useSellers()
+  const enCampo = sellers.filter(s => s.enCampo)
 
   const [zonaAbierta,   setZonaAbierta]   = useState(null)  // null = todas las zonas
   const [sectorAbierto, setSectorAbierto] = useState(null)  // null = lista de sectores
@@ -328,7 +330,7 @@ export default function TerritoryView() {
         id: s.id, geojson: s.geojson,
         color: v?.color || (s.seller_id ? s.zona_color : SIN_ASIGNAR),
         tooltip: `<b>${s.code}</b> · ${num(s.objetivo)} negocios · `
-               + `${s.dias_de_trabajo} ${s.dias_de_trabajo === 1 ? 'día' : 'días'}`
+               + `${diasDe(s.objetivo)} ${diasDe(s.objetivo) === 1 ? 'día' : 'días'}`
                + (v ? ` · ${v.name}` : ' · sin asignar'),
       }
     })
@@ -362,8 +364,9 @@ export default function TerritoryView() {
 
   async function handleAsignarRuta(r, sellerId, dia) {
     setGuardando(r.id)
-    // Una ruta armada hace días se trabaja desde hoy, no en su fecha vieja
-    const fecha = dia || (r.fecha < localDateStr() ? localDateStr() : r.fecha)
+    // Cada ruta cae en el siguiente día libre de ese vendedor: la primera que
+    // le asignas es la de hoy, la segunda la de mañana
+    const fecha = dia || (sellerId ? await primerDiaLibre(sellerId) : r.fecha)
     const { error: err } = await asignarRuta(r.id, sellerId, fecha)
     setGuardando(null)
     if (err) { setAviso({ texto: err }); return }
@@ -435,8 +438,8 @@ export default function TerritoryView() {
                 <Pill tone="sky">{(ruta.metros / 1000).toFixed(1)} km a pie · {ruta.calles} calles</Pill>
               </>
             ) : (
-              <Pill tone={sector.dias_de_trabajo > 7 ? 'coral' : undefined}>
-                {sector.dias_de_trabajo} días a {CONTACTOS_DIA} contactos
+              <Pill tone={diasDe(sector.objetivo) > 7 ? 'coral' : undefined}>
+                {diasDe(sector.objetivo - sector.visitados)} jornadas de {CONTACTOS_DIA} puertas
               </Pill>
             )}
             <div style={{ flex: 1 }} />
@@ -616,7 +619,7 @@ export default function TerritoryView() {
                 rutas.length === 0 ? (
                   <Empty icon="navigation">
                     Este sector no tiene rutas todavía. Dale a "Generar rutas"
-                    y se parte en días de {CONTACTOS_DIA} contactos.
+                    y se parte en jornadas de {CONTACTOS_DIA} puertas.
                   </Empty>
                 ) : rutas.map(r => {
                   const t = TURNOS[r.turno]
@@ -648,7 +651,7 @@ export default function TerritoryView() {
                         <input type="date" className="k-input k-input--sm k-input--pill" aria-label="Día de la ruta"
                           value={r.fecha < localDateStr() ? localDateStr() : r.fecha} min={localDateStr()} style={{ width: 'auto' }}
                           onChange={e => e.target.value && handleAsignarRuta(r, r.seller_id, e.target.value)} />
-                        {sellers.map(sv => (
+                        {sellers.filter(sv => sv.enCampo || sv.id === r.seller_id).map(sv => (
                           <Button
                             key={sv.id}
                             size="sm"
@@ -710,8 +713,8 @@ export default function TerritoryView() {
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                           <b style={{ fontSize: 14 }}>{s.code}</b>
                           <Pill>{num(s.objetivo)} negocios</Pill>
-                          <Pill tone={s.dias_de_trabajo > 7 ? 'coral' : undefined}>
-                            {s.dias_de_trabajo} {s.dias_de_trabajo === 1 ? 'día' : 'días'}
+                          <Pill tone={diasDe(s.objetivo) > 7 ? 'coral' : undefined}>
+                            {diasDe(s.objetivo)} {diasDe(s.objetivo) === 1 ? 'día' : 'días'}
                           </Pill>
                         </span>
                         <span style={{
@@ -770,8 +773,9 @@ export default function TerritoryView() {
               fontSize: 12.5, color: 'var(--fg-secondary)', flexShrink: 0,
             }}>
               <b>{sectorSel.code}</b> son {num(sectorSel.objetivo)} negocios.
-              A {CONTACTOS_DIA} contactos diarios es {sectorSel.dias_de_trabajo}
-              {sectorSel.dias_de_trabajo === 1 ? ' día' : ' días'} de calle.
+              A {CONTACTOS_DIA} puertas diarias son {diasDe(sectorSel.objetivo)} jornadas:
+              {' '}{Math.ceil(diasDe(sectorSel.objetivo) / Math.max(1, enCampo.length))} días
+              con {enCampo.length} {enCampo.length === 1 ? 'vendedor' : 'vendedores'} en campo.
             </div>
           )}
         </div>

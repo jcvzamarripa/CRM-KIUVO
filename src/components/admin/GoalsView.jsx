@@ -122,8 +122,8 @@ function MetasTab({ sellers = [] }) {
     const next = {}
     sellers.forEach(s => {
       next[s.init] = period === 'Día'
-        ? { ventas: Math.round((s.goal || 100000) / 22), prospectos: 5, visitas: 15 }
-        : { ventas: s.goal || 100000, prospectos: 20, visitas: 25 }
+        ? { ventas: Math.round((s.goal || 100000) / 22), prospectos: 10, visitas: 40 }
+        : { ventas: s.goal || 100000, prospectos: 260, visitas: 1040 }
     })
     const { data } = await supabase
       .from('seller_goals')
@@ -248,7 +248,7 @@ function MetasTab({ sellers = [] }) {
     setEditingTeam(false)
   }
 
-  const getMeta = init => metas[init] || { ventas: 80000, prospectos: 20, visitas: 25 }
+  const getMeta = init => metas[init] || { ventas: 80000, prospectos: 260, visitas: 1040 }
 
   const sorted = [...sellers].sort((a, b) => {
     const pa = pct(getActual(a.id).ventas, getMeta(a.init).ventas)

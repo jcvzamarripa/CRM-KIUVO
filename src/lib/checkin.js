@@ -53,8 +53,14 @@ export async function replayCheckIn(item) {
 
 // ── Visitas (ruta, embudo o check-in rápido) ───────────────────────────────────────────────────────
 
-/** Sin código del servidor = no hubo respuesta: es la señal, no un rechazo. */
-export const esFallaDeRed = e => !e?.code && !e?.status && !e?.statusCode
+/**
+ * ¿Falló la señal, o el servidor lo rechazó? Sin código no hubo respuesta; y
+ * sin red el service worker contesta 503 en nombre de Supabase.
+ */
+export function esFallaDeRed(e) {
+  const estado = Number(e?.status || e?.statusCode || 0)
+  return estado >= 500 || (!e?.code && !estado)
+}
 
 /**
  * Sube la foto y registra la visita. La base crea en una sola operación la

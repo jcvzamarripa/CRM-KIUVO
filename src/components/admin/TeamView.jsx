@@ -97,6 +97,13 @@ function SellerDetailPanel({ seller, ext: extProp, onUpdateExt, onClose }) {
     setEditZone(false)
   }
 
+  const [enCampo, setEnCampo] = useState(seller.enCampo)
+  async function cambiarEnCampo() {
+    const nuevo = !enCampo
+    const { error } = await supabase.from('profiles').update({ en_campo: nuevo }).eq('id', seller.id)
+    if (!error) setEnCampo(nuevo)
+  }
+
   const kpis = [
     { label: 'Meta',         value: fmt(goal) },
     { label: 'Avance',       value: fmt(seller.current) },
@@ -190,19 +197,14 @@ function SellerDetailPanel({ seller, ext: extProp, onUpdateExt, onClose }) {
             <Segmented size="lg" surface options={ROLE_OPTIONS} value={ext.role} onChange={k => onUpdateExt('role', k)} />
           </Section>
 
-          <Section label="Estado de la cuenta">
+          <Section label="Trabajo en campo">
             <InfoRow
-              icon={ext.status === 'active' ? 'circle-check' : 'circle-dashed'}
-              action={
-                <Button variant={ext.status === 'active' ? 'danger' : 'soft'} size="sm"
-                  onClick={() => onUpdateExt('status', ext.status === 'active' ? 'inactive' : 'active')}>
-                  {ext.status === 'active' ? 'Desactivar' : 'Reactivar'}
-                </Button>
-              }
+              icon={enCampo ? 'circle-check' : 'circle-dashed'}
+              action={<Button variant="soft" size="sm" onClick={cambiarEnCampo}>{enCampo ? 'Quitar' : 'Activar'}</Button>}
             >
-              {ext.status === 'active' ? 'Cuenta activa' : 'Cuenta desactivada'}
+              {enCampo ? 'Sale a campo' : 'No está saliendo'}
               <div className="k-dim" style={{ fontSize: 12, fontWeight: 400 }}>
-                {ext.status === 'active' ? 'El vendedor puede iniciar sesión' : 'No puede iniciar sesión'}
+                {enCampo ? 'Aparece al asignar rutas y en Supervisión' : 'No aparece al asignar rutas. Su cuenta sigue funcionando'}
               </div>
             </InfoRow>
           </Section>

@@ -6,7 +6,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import { localDateStr, addDays, relativeDay } from '../../lib/dates'
 import { fmtDistance } from '../../lib/geo'
 
-const DEFAULT_DAILY = { visitas: 15, prospectos: 5 }
+const DEFAULT_DAILY = { visitas: 40, prospectos: 10 }
 const LATE_SYNC_MIN = 30
 const REFRESH_MS = 60000
 
@@ -47,7 +47,7 @@ function useFieldDay(dateStr) {
     const { from, to } = dayBounds(dateStr)
 
     const [profilesRes, goalsRes, visitsRes, prospectsRes, quotesRes, tasksRes, rutasRes] = await Promise.all([
-      supabase.from('profiles').select('id, full_name, initials, avatar_color, role').order('full_name'),
+      supabase.from('profiles').select('id, full_name, initials, avatar_color, role, en_campo').order('full_name'),
       supabase.from('seller_goals').select('seller_id, goal_visitas, goal_prospectos').eq('period', 'Día'),
       supabase.from('visits')
         .select('id, seller_id, kind, lat, lng, accuracy_m, distance_m, photo_path, outcome, loss_reason, verification, notes, created_at, synced_at, prospect:prospects ( id, name, address ), business:businesses ( name, street, ext_num )')
@@ -85,10 +85,13 @@ function useFieldDay(dateStr) {
     const sellers = (profilesRes.data || []).filter(p => p.role !== 'admin').map(p => {
       const mine = visits.filter(v => v.seller_id === p.id)
       const field = mine.filter(isVisit)
+      const misRutas = rutas.filter(r => r.seller_id === p.id)
       const myTasks = tasks.filter(t => t.seller_id === p.id && !t.done_at)
       return {
         id: p.id, name: p.full_name, initials: p.initials, color: p.avatar_color || '#185FA5',
-        goalVisits: goals[p.id]?.goal_visitas || DEFAULT_DAILY.visitas,
+        enCampo: p.en_campo !== false,
+        // La meta del día son las puertas de su ruta
+        goalVisits: misRutas.reduce((n, r) => n + Number(r.paradas), 0) || goals[p.id]?.goal_visitas || DEFAULT_DAILY.visitas,
         goalNew:    goals[p.id]?.goal_prospectos || DEFAULT_DAILY.prospectos,
         visits:     field.length,
         verified:   field.filter(v => !isFlagged(v)).length,
@@ -100,7 +103,7 @@ function useFieldDay(dateStr) {
         quotes:       quotesBy[p.id] || 0,
         pending:      myTasks.length,
         overdue:      myTasks.filter(t => t.due_date < dateStr).length,
-        rutas:        rutas.filter(r => r.seller_id === p.id),
+        rutas:        misRutas,
         citas:        field.filter(v => v.outcome === 'cita').length,
         ventas:       field.filter(v => v.outcome === 'venta').length,
       }
@@ -369,13 +372,13 @@ export default function SupervisionView() {
   }, [])
 
   const total    = sellers.reduce((n, s) => n + s.visits, 0)
-  const goal     = (sellers.some(s => s.rutas.length) ? sellers.filter(s => s.rutas.length) : sellers).reduce((n, s) => n + s.goalVisits, 0)
   const verified = sellers.reduce((n, s) => n + s.verified, 0)
   const flagged  = sellers.reduce((n, s) => n + s.flagged, 0)
   const active   = sellers.filter(s => s.visits > 0).length
-  // "Le toca salir" = tiene ruta ese día. Sin ninguna ruta asignada, son todos.
+  // "Le toca salir" = tiene ruta ese día. Sin rutas asignadas, los que están en campo.
   const conRuta  = sellers.filter(s => s.rutas.length > 0)
-  const enTurno  = conRuta.length ? sellers.filter(s => s.rutas.length > 0 || s.visits > 0) : sellers
+  const enTurno  = sellers.filter(s => s.rutas.length > 0 || s.visits > 0 || (!conRuta.length && s.enCampo))
+  const goal     = enTurno.reduce((n, s) => n + s.goalVisits, 0)
   const idle     = enTurno.filter(s => s.visits === 0)
 
   async function removeTask(t) {

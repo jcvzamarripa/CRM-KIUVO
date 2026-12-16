@@ -27,7 +27,7 @@ export function useSellers() {
     // (el rol puede estar en user_metadata o en profiles.role — acepta ambos)
     const { data: profiles, error } = await supabase
       .from('profiles')
-      .select('id, full_name, initials, avatar_color, goal_amount, position, role')
+      .select('id, full_name, initials, avatar_color, goal_amount, position, role, en_campo')
       .not('initials', 'is', null)
       .order('full_name')
 
@@ -123,6 +123,7 @@ export function useSellers() {
         stuck:      0,
         won:        wonMap[p.id] || 0,
         position:   p.position || 'Vendedor',
+        enCampo:    p.en_campo !== false,
         lastSeen:   fmtLastSeen(lastSeenMap[p.id]),
       }
     })

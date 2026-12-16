@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
+import { localDateStr, addDays } from '../lib/dates'
 
 /**
  * Zonas y sectores de cambaceo, con su polígono listo para dibujar.
@@ -74,22 +75,26 @@ export function useTerritory() {
     return data || []
   }, [])
 
-  /**
-   * Parte un sector en rutas de día, en los tres turnos. Solo el admin.
-   *
-   * Empieza por la noche a propósito: un negocio abierto de noche casi
-   * siempre abre también de tarde, pero no al revés. Si se reparte
-   * primero la tarde, el turno nocturno queda vacío. Eso lo resuelve la
-   * función de la base, aquí solo se la llama.
-   */
-  const generarRutas = useCallback(async (sectorCode, porDia = 35) => {
+  /** Parte lo que falta del sector en jornadas parejas. Solo el admin. */
+  const generarRutas = useCallback(async (sectorCode, porDia) => {
     if (!isSupabaseConfigured) return { error: 'Sin conexión a Supabase' }
-    const { data, error: err } = await supabase.rpc('generar_rutas_completas', {
-      p_code: sectorCode,
-      p_por_dia: porDia,
+    const { data, error: err } = await supabase.rpc('generar_jornadas', {
+      p_code: sectorCode, p_meta: porDia, p_desde: localDateStr(),
     })
     if (err) return { error: err.message }
     return { resumen: data || [] }
+  }, [])
+
+  /** Primer día, de hoy en adelante, en que ese vendedor no tiene ruta. Domingos no. */
+  const primerDiaLibre = useCallback(async sellerId => {
+    const { data } = await supabase
+      .from('routes').select('date')
+      .eq('seller_id', sellerId).in('status', ['pendiente', 'en_curso'])
+      .gte('date', localDateStr())
+    const ocupados = new Set((data || []).map(r => r.date))
+    let d = new Date()
+    while (d.getDay() === 0 || ocupados.has(localDateStr(d))) d = addDays(1, d)
+    return localDateStr(d)
   }, [])
 
   /** Asigna (o libera, con sellerId null) una ruta a un vendedor. */
@@ -121,7 +126,7 @@ export function useTerritory() {
 
   return {
     zonas, sectores, loading, error, reload: load, asignarSector,
-    cargarNegocios, cargarRutas, cargarParadas, generarRutas, asignarRuta,
+    cargarNegocios, cargarRutas, cargarParadas, generarRutas, asignarRuta, primerDiaLibre,
   }
 }
 

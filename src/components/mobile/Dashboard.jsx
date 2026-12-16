@@ -10,7 +10,7 @@ import { supabase } from '../../lib/supabase'
 import { useMiRuta } from '../../hooks/useMiRuta'
 import { localDateStr, addDays, dayStartISO, monthStartISO, relativeDay } from '../../lib/dates'
 
-const DEFAULT_DAILY = { visitas: 15, prospectos: 5 }
+const DEFAULT_DAILY = { visitas: 40, prospectos: 10 }
 
 // ── Datos del día del vendedor ────────────────────────────────────
 function useSellerDashboard(sellerId, refreshKey) {
@@ -30,7 +30,7 @@ function useSellerDashboard(sellerId, refreshKey) {
     const days30ago  = new Date(Date.now() - 30 * 86400000).toISOString()
     const count      = { count: 'exact', head: true }
 
-    const [profileRes, goalsRes, salesRes, visitsRes, newRes, quotesRes, winsRes, atRiskRes, inactiveRes, hoyRes] = await Promise.all([
+    const [profileRes, goalsRes, salesRes, visitsRes, newRes, quotesRes, winsRes, atRiskRes, inactiveRes, hoyRes, rutaRes] = await Promise.all([
       supabase.from('profiles').select('goal_amount').eq('id', sellerId).single(),
       supabase.from('seller_goals').select('goal_visitas, goal_prospectos')
         .eq('seller_id', sellerId).eq('period', 'Día').maybeSingle(),
@@ -51,16 +51,19 @@ function useSellerDashboard(sellerId, refreshKey) {
         .eq('owner_id', sellerId).is('archived_at', null).lt('last_contact_at', days30ago),
       supabase.from('prospects').select('id', count)
         .eq('owner_id', sellerId).is('archived_at', null).lt('next_at', dayStartISO(addDays(1))),
+      supabase.from('v_mi_ruta').select('paradas')
+        .eq('seller_id', sellerId).eq('fecha', localDateStr()).neq('status', 'cancelada'),
     ])
 
     const visits = visitsRes.data || []
     const atRisk = atRiskRes.data || []
+    const puertasHoy = (rutaRes.data || []).reduce((n, r) => n + Number(r.paradas), 0)
 
     setData({
       monthlySales: (salesRes.data || []).reduce((s, r) => s + Number(r.total || 0), 0),
       goal:         profileRes.data?.goal_amount || 100000,
       dailyGoals: {
-        visitas:    goalsRes.data?.goal_visitas    || DEFAULT_DAILY.visitas,
+        visitas:    puertasHoy || goalsRes.data?.goal_visitas || DEFAULT_DAILY.visitas,
         prospectos: goalsRes.data?.goal_prospectos || DEFAULT_DAILY.prospectos,
       },
       todayVisits:   visits.length,

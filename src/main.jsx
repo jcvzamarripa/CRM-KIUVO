@@ -14,6 +14,17 @@ ReactDOM.createRoot(document.getElementById('root')).render(
 
 // Registrar Service Worker (solo en producción)
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  // Versión nueva: se aplica al abrir la app o cuando queda en segundo plano,
+  // nunca a media visita.
+  const yaHabia = !!navigator.serviceWorker.controller
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!yaHabia) return
+    if (performance.now() < 15000) { window.location.reload(); return }
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) window.location.reload()
+    }, { once: true })
+  })
+
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register('/sw.js', { scope: '/' })
