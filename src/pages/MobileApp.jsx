@@ -135,7 +135,7 @@ export default function MobileApp({ dark, onToggleDark }) {
       <BottomNav
         active={screen}
         onChange={id => { setMasSubScreen(null); setScreen(id) }}
-        onCheckIn={() => setCheckIn({})}
+        onCheckIn={() => { setMasSubScreen(null); setScreen('ruta') }}
       />
       {checkIn && (
         <CheckInModal

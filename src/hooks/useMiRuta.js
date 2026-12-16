@@ -1,9 +1,27 @@
 import { useState, useEffect, useCallback } from 'react'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
+import { useAuth } from '../contexts/AuthContext'
+import { getQueue } from '../lib/offlineQueue'
 
 const hoy = () => {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+// Última ruta vista, para poder trabajarla sin señal
+const CACHE = 'kiuvo_mi_ruta'
+function leerCache(userId) {
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE))
+    if (c?.userId === userId) return c
+  } catch { /* ilegible: se ignora */ }
+  return { userId, rutas: [], paradas: {} }
+}
+function guardarCache(userId, cambio) {
+  try {
+    const base = leerCache(userId)
+    localStorage.setItem(CACHE, JSON.stringify({ ...base, ...cambio(base) }))
+  } catch { /* sin espacio */ }
 }
 
 /**
@@ -15,6 +33,8 @@ const hoy = () => {
  * en lugar de una pantalla vacía.
  */
 export function useMiRuta() {
+  const { user } = useAuth()
+  const userId = user?.id
   const [rutas,    setRutas]    = useState([])
   const [rutaId,   setRutaId]   = useState(null)
   const [paradas,  setParadas]  = useState([])
@@ -31,9 +51,11 @@ export function useMiRuta() {
       .neq('status', 'cancelada')
       .order('fecha')
 
-    if (err) { setError(err.message); setLoading(false); return }
+    const guardadas = leerCache(userId).rutas
+    if (err && !guardadas.length) { setError(err.message); setLoading(false); return }
 
-    const lista = data || []
+    const lista = err ? guardadas : data || []
+    if (!err) guardarCache(userId, () => ({ rutas: lista }))
     setRutas(lista)
 
     // La de hoy; si no hay, la primera que siga pendiente
@@ -44,7 +66,7 @@ export function useMiRuta() {
       lista[0]
     setRutaId(prev => prev || elegida?.id || null)
     setLoading(false)
-  }, [])
+  }, [userId])
 
   useEffect(() => { cargarRutas() }, [cargarRutas])
 
@@ -59,29 +81,29 @@ export function useMiRuta() {
       .order('orden')
       .then(({ data, error: err }) => {
         if (!vigente) return
-        if (err) { setError(err.message); return }
-        setParadas(data || [])
+        const guardadas = leerCache(userId).paradas[rutaId]
+        if (err && !guardadas) { setError(err.message); return }
+        // Lo registrado sin señal aún no está en la base: no debe verse pendiente
+        const enCola = Object.fromEntries(getQueue()
+          .filter(i => i.type === 'PARADA')
+          .map(i => [i.payload.payload.stop_id, i.payload.payload]))
+        const lista = (err ? guardadas : data || []).map(p => enCola[p.id]
+          ? { ...p, status: 'hecha', outcome: enCola[p.id].outcome, visit_id: enCola[p.id].visit_id }
+          : p)
+        setParadas(lista)
+        if (!err) guardarCache(userId, b => ({ paradas: { ...b.paradas, [rutaId]: lista } }))
       })
     return () => { vigente = false }
-  }, [rutaId])
+  }, [rutaId, userId])
 
-  /** Marca una parada con el resultado. outcome null la devuelve a pendiente. */
-  const marcarParada = useCallback(async (stopId, outcome, notas) => {
-    if (!isSupabaseConfigured) return { error: 'Sin conexión' }
-    const { error: err } = await supabase.rpc('marcar_parada', {
-      p_stop_id: stopId, p_outcome: outcome, p_notas: notas ?? null,
-    })
-    if (err) return { error: err.message }
-
-    // Refleja el cambio de inmediato para que el vendedor no espere
-    setParadas(prev => prev.map(p => p.id === stopId
-      ? { ...p, status: outcome ? 'hecha' : 'pendiente', outcome }
-      : p))
-    setRutas(prev => prev.map(r => r.id === rutaId
-      ? { ...r, hechas: Number(r.hechas) + (outcome ? 1 : -1) }
-      : r))
-    return {}
-  }, [rutaId])
+  /** Refleja en pantalla una parada que RegistroParada ya guardó. */
+  const aplicarRegistro = useCallback((stopId, cambios) => {
+    const aplicar = lista => lista.map(p => (p.id === stopId ? { ...p, ...cambios } : p))
+    setParadas(aplicar)
+    guardarCache(userId, b => ({
+      paradas: { ...b.paradas, [rutaId]: aplicar(b.paradas[rutaId] || []) },
+    }))
+  }, [rutaId, userId])
 
   /** Corrige el turno de un negocio. Lo que se marca en campo ya no se pisa. */
   const corregirTurno = useCallback(async (businessId, turnos) => {
@@ -98,7 +120,7 @@ export function useMiRuta() {
   return {
     rutas, ruta, rutaId, setRutaId, paradas,
     loading, error, reload: cargarRutas,
-    marcarParada, corregirTurno,
+    aplicarRegistro, corregirTurno,
   }
 }
 

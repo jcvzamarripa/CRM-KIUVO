@@ -44,10 +44,10 @@ function useSellerDashboard(sellerId, refreshKey) {
       supabase.from('quotes').select('id', count)
         .eq('seller_id', sellerId).eq('status', 'approved').gte('approved_at', dayStart),
       supabase.from('prospects').select('id, name, stage_id, health, days_in_stage, last_contact_at')
-        .eq('owner_id', sellerId).in('health', ['amber', 'red'])
+        .eq('owner_id', sellerId).is('archived_at', null).in('health', ['amber', 'red'])
         .order('health', { ascending: true }).limit(5),
       supabase.from('prospects').select('id', count)
-        .eq('owner_id', sellerId).lt('last_contact_at', days30ago),
+        .eq('owner_id', sellerId).is('archived_at', null).lt('last_contact_at', days30ago),
     ])
 
     const visits = visitsRes.data || []

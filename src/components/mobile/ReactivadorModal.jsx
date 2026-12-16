@@ -179,6 +179,7 @@ export default function ReactivadorModal({ onClose, onSchedule }) {
       .from('prospects')
       .select('id, name, company, phone, stage_id, value, notes, last_contact_at, created_at')
       .eq('owner_id', user.id)
+      .is('archived_at', null)
       .or(`last_contact_at.is.null,last_contact_at.lt.${cutoff}`)
       .order('last_contact_at', { ascending: true, nullsFirst: true })
 

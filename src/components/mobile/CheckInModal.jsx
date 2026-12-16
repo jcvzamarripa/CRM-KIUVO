@@ -84,6 +84,7 @@ export default function CheckInModal({ onClose, onSaved, initialProspect = null,
         .from('prospects')
         .select('id, name, stage_id, lat, lng, address')
         .eq('owner_id', user.id)
+        .is('archived_at', null)
         .order('name')
         .then(r => r, () => ({ data: null, error: true }))
       if (cancelled) return
@@ -371,7 +372,7 @@ function Tile({ tone, children, onClick }) {
   )
 }
 
-function GpsTile({ gps, selected, onRetry }) {
+export function GpsTile({ gps, selected, onRetry }) {
   if (gps.status === 'loading') {
     return (
       <Tile>
@@ -413,7 +414,7 @@ function GpsTile({ gps, selected, onRetry }) {
   )
 }
 
-function PhotoTile({ photo, onTake }) {
+export function PhotoTile({ photo, onTake }) {
   if (photo) {
     return (
       <Tile onClick={onTake}>
@@ -444,7 +445,7 @@ const VERDICT = {
   no_photo:     { tone: 'warn',   icon: 'alert-triangle', title: 'Registrada sin foto', sub: 'Aparecerá como no verificada.' },
 }
 
-function ResultView({ result, isVisit, prospect, task }) {
+export function ResultView({ result, isVisit, prospect, task }) {
   const v = isVisit
     ? (VERDICT[result.verification] || VERDICT.verified)
     : { tone: 'accent', icon: 'check', title: 'Actividad registrada' }

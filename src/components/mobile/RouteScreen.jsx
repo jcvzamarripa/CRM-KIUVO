@@ -1,7 +1,11 @@
-import React, { useState, useRef, useEffect } from 'react'
+import React, { useState, useRef, useEffect, Suspense, lazy } from 'react'
 import Icon from '../shared/Icon'
-import { Card, Pill, Button, Chip, Sheet, Empty, Bone, Segmented, ProgressBar } from '../ui'
+import { Card, Pill, Button, Chip, Empty, Bone, Segmented, ProgressBar } from '../ui'
+import RegistroParada from './RegistroParada'
 import { useMiRuta } from '../../hooks/useMiRuta'
+import { RESULTADOS, RESULTADO_POR_ID, pinHtml } from '../../lib/resultados'
+
+const QuoteModal = lazy(() => import('./QuoteModal'))
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 const TURNOS = {
@@ -9,23 +13,6 @@ const TURNOS = {
   tarde:  { label: 'Tarde',  tone: 'sky' },
   noche:  { label: 'Noche',  tone: 'lilac' },
 }
-
-// Los mismos resultados que ya usa la supervisión, para que el reporte
-// del día cuadre sin traducir nada.
-const RESULTADOS = [
-  { id: 'cita',        label: 'Agendó cita',     icon: 'calendar',      tone: 'success' },
-  { id: 'cotizacion',  label: 'Pidió cotización', icon: 'file-text',    tone: 'success' },
-  { id: 'venta',       label: 'Venta cerrada',   icon: 'circle-check',  tone: 'success' },
-  { id: 'volver',      label: 'Que regrese',     icon: 'clock',         tone: 'warning' },
-  { id: 'no_estaba',   label: 'No estaba',       icon: 'user-circle',   tone: undefined },
-  { id: 'no_interesa', label: 'No le interesa',  icon: 'x',             tone: 'coral' },
-]
-
-const CORRECCIONES = [
-  { id: 'manana', label: 'Abre en la mañana' },
-  { id: 'tarde',  label: 'Abre en la tarde' },
-  { id: 'noche',  label: 'Abre en la noche' },
-]
 
 const fechaLarga = f => new Date(f + 'T12:00:00')
   .toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })
@@ -114,18 +101,13 @@ function MapaDeRuta({ paradas, onTocar, alto = 300, miPos, destino }) {
     capasRef.current.push(linea)
 
     puntos.forEach(p => {
-      const hecha = p.status === 'hecha'
       const m = Lf.marker([p.lat, p.lng], {
         icon: Lf.divIcon({
           className: '',
-          html: `<div style="
-            width:26px;height:26px;border-radius:50%;
-            background:${hecha ? '#1D9E75' : '#D9F25A'};
-            color:${hecha ? '#fff' : '#16212A'};
-            border:2px solid #fff;
-            font:700 12px/22px system-ui;text-align:center;
-            box-shadow:0 2px 6px rgba(0,0,0,.35)">${hecha ? '✓' : p.orden}</div>`,
-          iconSize: [26, 26], iconAnchor: [13, 13],
+          html: p.status === 'hecha'
+            ? pinHtml(p.outcome, { texto: '✓', fondo: '#1D9E75', tinta: '#fff' })
+            : pinHtml(null, { texto: p.orden }),
+          iconSize: [28, 28], iconAnchor: [14, 14],
         }),
       })
       m.on('click', () => onTocar?.(p))
@@ -211,120 +193,15 @@ function MapaDeRuta({ paradas, onTocar, alto = 300, miPos, destino }) {
   )
 }
 
-// ─── Hoja de resultado de una parada ─────────────────────────────────────────
-function HojaParada({ parada, miPos, onCerrar, onMarcar, onCorregirTurno }) {
-  const [guardando, setGuardando] = useState(null)
-  const [turnos,    setTurnos]    = useState([])
-  const [aviso,     setAviso]     = useState(null)
-
-  const direccion = [parada.calle, parada.numero].filter(Boolean).join(' ')
-  const mapsUrl   = parada.lat != null ? urlComoLlegar(parada.lat, parada.lng) : null
-  const aQueTan   = metrosEntre(miPos, parada)
-
-  async function marcar(id) {
-    setGuardando(id)
-    const { error } = await onMarcar(parada.id, parada.outcome === id ? null : id)
-    setGuardando(null)
-    if (error) { setAviso(error); return }
-    onCerrar()
-  }
-
-  async function guardarTurno() {
-    if (turnos.length === 0) return
-    setGuardando('turno')
-    const { error } = await onCorregirTurno(parada.business_id, turnos)
-    setGuardando(null)
-    setAviso(error || 'Horario corregido. Gracias.')
-    if (!error) setTurnos([])
-  }
-
-  return (
-    <Sheet title={`${parada.orden}. ${parada.nombre}`} onClose={onCerrar}>
-      <div style={{ padding: '0 2px 10px' }}>
-        <div style={{ fontSize: 14, color: 'var(--fg-secondary)' }}>{direccion || 'Sin dirección'}</div>
-        {parada.colonia && (
-          <div style={{ fontSize: 13, color: 'var(--fg-tertiary)', marginTop: 2 }}>{parada.colonia}</div>
-        )}
-        {parada.giro && (
-          <div style={{ fontSize: 12.5, color: 'var(--fg-tertiary)', marginTop: 6 }}>{parada.giro}</div>
-        )}
-        {aQueTan != null && (
-          <div style={{ fontSize: 13, color: 'var(--fg)', marginTop: 8, fontWeight: 600 }}>
-            A {distanciaCorta(aQueTan)} de donde estás
-          </div>
-        )}
-
-        <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-          {parada.telefono && (
-            <Button variant="soft" size="sm" as="a" onClick={() => { window.location.href = `tel:${parada.telefono}` }}>
-              <Icon name="phone" size={16} /> {parada.telefono}
-            </Button>
-          )}
-          {mapsUrl && (
-            <Button size="sm"
-                    onClick={() => window.open(mapsUrl, '_blank', 'noopener')}>
-              <Icon name="navigation" size={16} /> Llévame caminando
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="k-h3" style={{ margin: '14px 2px 8px' }}>¿Cómo te fue?</div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {RESULTADOS.map(r => (
-          <Button
-            key={r.id}
-            block
-            variant={parada.outcome === r.id ? 'primary' : 'soft'}
-            loading={guardando === r.id}
-            onClick={() => marcar(r.id)}
-            style={{ justifyContent: 'flex-start' }}
-          >
-            <Icon name={r.icon} size={18} /> {r.label}
-            {parada.outcome === r.id && <Icon name="check" size={16} />}
-          </Button>
-        ))}
-      </div>
-
-      {/* Lo que ninguna base de datos sabe: a qué hora abre de verdad */}
-      <div className="k-h3" style={{ margin: '20px 2px 6px' }}>¿Está cerrado a esta hora?</div>
-      <div style={{ fontSize: 12.5, color: 'var(--fg-secondary)', margin: '0 2px 10px' }}>
-        Dinos cuándo abre y dejamos de mandarte a la hora equivocada.
-      </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {CORRECCIONES.map(c => (
-          <Chip
-            key={c.id}
-            selected={turnos.includes(c.id)}
-            onClick={() => setTurnos(t =>
-              t.includes(c.id) ? t.filter(x => x !== c.id) : [...t, c.id])}
-          >
-            {c.label}
-          </Chip>
-        ))}
-      </div>
-      {turnos.length > 0 && (
-        <Button block style={{ marginTop: 12 }} loading={guardando === 'turno'}
-                onClick={guardarTurno}>
-          Guardar horario
-        </Button>
-      )}
-
-      {aviso && (
-        <div style={{ marginTop: 12, fontSize: 13, color: 'var(--fg-secondary)' }}>{aviso}</div>
-      )}
-    </Sheet>
-  )
-}
-
 // ─── Pantalla ─────────────────────────────────────────────────────────────────
 export default function RouteScreen() {
   const {
     rutas, ruta, rutaId, setRutaId, paradas,
-    loading, error, reload, marcarParada, corregirTurno,
+    loading, error, reload, aplicarRegistro, corregirTurno,
   } = useMiRuta()
 
   const [abierta,     setAbierta]     = useState(null)   // parada abierta
+  const [cotizar,     setCotizar]     = useState(null)   // prospecto a cotizar
   const [filtro,      setFiltro]      = useState('pendientes')
   const [mapaGrande,  setMapaGrande]  = useState(false)
   const [miPos,       setMiPos]       = useState(null)
@@ -417,6 +294,16 @@ export default function RouteScreen() {
               miPos={miPos}
               destino={destino}
             />
+            {hechas > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+                {RESULTADOS.map(r => {
+                  const n = paradas.filter(p => p.status === 'hecha' && p.outcome === r.id).length
+                  return n > 0 && (
+                    <Pill key={r.id} icon={r.icon} style={{ background: r.color, color: r.tinta }}>{r.label} · {n}</Pill>
+                  )
+                })}
+              </div>
+            )}
             {errGps && (
               <div style={{ fontSize: 12.5, color: 'var(--fg-tertiary)', marginTop: 8, textAlign: 'center' }}>
                 {errGps}
@@ -491,14 +378,14 @@ export default function RouteScreen() {
               </Empty>
             ) : visibles.map(p => {
               const hecha = p.status === 'hecha'
-              const res = RESULTADOS.find(r => r.id === p.outcome)
+              const res = hecha ? RESULTADO_POR_ID[p.outcome] : null
               return (
                 <Card
                   key={p.id}
                   onClick={() => setAbierta(p)}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 12, padding: 13,
-                    cursor: 'pointer', opacity: hecha ? 0.62 : 1,
+                    cursor: 'pointer',
                   }}
                 >
                   {/* Lima con texto oscuro: --primary-bg es casi negro y no
@@ -506,18 +393,17 @@ export default function RouteScreen() {
                       salía oscuro sobre oscuro y no se leía. */}
                   <span style={{
                     width: 32, height: 32, borderRadius: '50%', flexShrink: 0,
-                    background: hecha ? '#1D9E75' : 'var(--accent)',
-                    color: hecha ? '#FFFFFF' : '#16212A',
+                    background: res ? res.color : hecha ? 'var(--success)' : 'var(--accent)',
+                    color: res ? res.tinta : hecha ? '#FFFFFF' : 'var(--accent-fg)',
                     fontSize: 13, fontWeight: 700,
                     display: 'grid', placeItems: 'center',
                   }}>
-                    {hecha ? <Icon name="check" size={17} /> : p.orden}
+                    {hecha ? <Icon name={res?.icon || 'check'} size={18} /> : p.orden}
                   </span>
 
                   <span style={{ flex: 1, minWidth: 0 }}>
                     <span style={{
                       display: 'block', fontSize: 14.5, fontWeight: 600,
-                      textDecoration: hecha ? 'line-through' : 'none',
                     }}>{p.nombre}</span>
                     <span style={{ display: 'block', fontSize: 13, color: 'var(--fg-secondary)', marginTop: 2 }}>
                       {[p.calle, p.numero].filter(Boolean).join(' ') || 'Sin dirección'}
@@ -546,7 +432,7 @@ export default function RouteScreen() {
 
       {/* Barra fija: a dónde va ahora y cómo llegar, sin tener que
           buscarlo en la lista. Va encima de la navegación de abajo. */}
-      {ruta && siguiente && !abierta && (
+      {ruta && siguiente && !abierta && !cotizar && (
         <div style={{
           position: 'fixed', left: 10, right: 10, bottom: 96, zIndex: 400,
           background: 'var(--surface)', borderRadius: 'var(--r-lg)',
@@ -581,14 +467,34 @@ export default function RouteScreen() {
         </div>
       )}
 
-      {abierta && (
-        <HojaParada
-          parada={paradas.find(p => p.id === abierta.id) || abierta}
-          miPos={miPos}
-          onCerrar={() => setAbierta(null)}
-          onMarcar={marcarParada}
-          onCorregirTurno={corregirTurno}
-        />
+      {abierta && (() => {
+        const parada = paradas.find(p => p.id === abierta.id) || abierta
+        const otra = paradas.find(p => p.status !== 'hecha' && p.id !== parada.id) || null
+        return (
+          <RegistroParada
+            key={parada.id}
+            parada={parada}
+            miPos={miPos}
+            siguiente={otra}
+            comoLlegar={parada.lat != null ? urlComoLlegar(parada.lat, parada.lng) : null}
+            onCerrar={() => setAbierta(null)}
+            onSiguiente={() => setAbierta(otra)}
+            onRegistrada={aplicarRegistro}
+            onCotizar={prospecto => { setAbierta(null); setCotizar(prospecto) }}
+            onCorregirTurno={corregirTurno}
+          />
+        )
+      })()}
+
+      {cotizar && (
+        <Suspense fallback={null}>
+          <QuoteModal
+            initialProspectId={cotizar.id}
+            initialProspectName={cotizar.name}
+            initialContactName={cotizar.contact || ''}
+            onClose={() => setCotizar(null)}
+          />
+        </Suspense>
       )}
     </div>
   )

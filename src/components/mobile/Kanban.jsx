@@ -920,6 +920,7 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
         .from('prospects')
         .select('id, name, company, phone, email, contact, stage_id, value, health, days_in_stage, stage_entered_at, last_contact_at, notes')
         .eq('owner_id', user.id)
+        .is('archived_at', null)
         .order('updated_at', { ascending: false }),
       supabase
         .from('visits')
@@ -927,7 +928,7 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
         .eq('seller_id', user.id),
       supabase
         .from('quotes')
-        .select('id, prospect_id, total, status, notes, created_at, pdf_path, quote_number, prospect:prospects(name)')
+        .select('id, prospect_id, total, status, notes, created_at, pdf_path, quote_number, prospect:prospects(name, archived_at)')
         .eq('seller_id', user.id)
         .order('created_at', { ascending: false }),
     ])
@@ -939,17 +940,20 @@ export default function Kanban({ jumpTo, onCheckIn, onOpenNotifications, unreadC
       return
     }
 
+    // Las cotizaciones de prospectos archivados siguen en "Mis cotizaciones"
+    const vigentes = (quotes ?? []).filter(q => !q.prospect?.archived_at)
+
     const counts = {}
     visits?.forEach(v => { counts[v.prospect_id] = (counts[v.prospect_id] ?? 0) + 1 })
 
     // Tomar el total de la cotización más reciente por prospecto
     const quoteValue = {}
-    ;(quotes ?? []).forEach(q => {
+    vigentes.forEach(q => {
       if (q.prospect_id && !quoteValue[q.prospect_id]) quoteValue[q.prospect_id] = Number(q.total || 0)
     })
 
     // Guardar cotizaciones normalizadas para el buscador
-    setQuotes((quotes ?? []).map(q => ({
+    setQuotes(vigentes.map(q => ({
       id:           q.id,
       shortId:      q.id.slice(0, 8).toUpperCase(),
       quoteNumber:  q.quote_number || null,

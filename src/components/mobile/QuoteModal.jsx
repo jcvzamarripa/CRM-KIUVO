@@ -346,6 +346,7 @@ export default function QuoteModal({ onClose, onGenerated, initialProspectId = n
       .from('prospects')
       .select('id, name, email, contact, notes, phone')
       .eq('owner_id', user.id)
+      .is('archived_at', null)
       .order('name')
       .then(({ data, error }) => {
         if (data && !error) {

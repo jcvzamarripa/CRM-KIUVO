@@ -296,6 +296,7 @@ function AddEventModal({ initialDate, prefill, onSave, onClose }) {
       .from('prospects')
       .select('id, name, phone, address, stage_id')
       .eq('owner_id', user.id)
+      .is('archived_at', null)
       .order('name')
       .then(({ data }) => setProspects(data ?? []))
   }, [user?.id])

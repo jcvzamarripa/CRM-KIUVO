@@ -121,7 +121,7 @@
   position: absolute; z-index: 10;
   left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   height: 66px; padding: 0 6px;
-  display: grid; grid-template-columns: repeat(5, 1fr); align-items: center;
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center;
   background: #0E0E0E; border-radius: var(--r-xl);
   box-shadow: var(--shadow-float);
 }
@@ -132,7 +132,7 @@
 }
 .kiuvo .k-nav__icon {
   display: flex; align-items: center; justify-content: center;
-  width: 48px; height: 30px; border-radius: var(--r-full);
+  width: 46px; max-width: 100%; height: 30px; border-radius: var(--r-full);
 }
 .kiuvo .k-nav__item[aria-current="page"] { color: #FFFFFF; font-weight: 600; }
 .kiuvo .k-nav__item[aria-current="page"] .k-nav__icon { background: var(--accent); color: var(--accent-fg); }

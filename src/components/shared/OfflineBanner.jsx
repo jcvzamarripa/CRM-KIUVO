@@ -3,7 +3,7 @@ import Icon from './Icon'
 import useOnlineStatus from '../../hooks/useOnlineStatus'
 import { getQueue, getQueueCount, dequeue } from '../../lib/offlineQueue'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
-import { replayCheckIn } from '../../lib/checkin'
+import { replayCheckIn, replayParada } from '../../lib/checkin'
 
 // ── Sync de cotizaciones offline ──────────────────────────────────────────────
 async function syncQuote(item) {
@@ -78,7 +78,15 @@ async function syncQuote(item) {
 }
 
 // ── Sync the queue against Supabase ──────────────────────────────────────────
+// Un solo envío a la vez: dos en paralelo duplicarían cotizaciones
+let enviando = false
 async function replayQueue() {
+  if (enviando) return 0
+  enviando = true
+  try { return await enviarCola() } finally { enviando = false }
+}
+
+async function enviarCola() {
   const queue = getQueue()
   if (!queue.length) return 0
   let synced = 0
@@ -90,6 +98,9 @@ async function replayQueue() {
           dequeue(item.id); synced++
         } else if (item.type === 'CHECKIN') {
           await replayCheckIn(item)
+          dequeue(item.id); synced++
+        } else if (item.type === 'PARADA') {
+          await replayParada(item)
           dequeue(item.id); synced++
         } else {
           // La visita se fecha con la hora en que ocurrió, no con la de sincronización
@@ -141,6 +152,14 @@ export default function OfflineBanner() {
       })
     })
     return () => { cancelled = true }
+  }, [])
+
+  // Señal intermitente: el teléfono dice "en línea" pero el envío falló
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (navigator.onLine && getQueueCount() > 0) replayQueue()
+    }, 45000)
+    return () => clearInterval(t)
   }, [])
 
   // React to online ↔ offline transitions

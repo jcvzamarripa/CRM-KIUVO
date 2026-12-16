@@ -25,12 +25,12 @@ export function useNotifications() {
 
     const { data } = await supabase
       .from('notifications')
-      .select('id, kind, title, body, read, prospect_id, screen, stage, created_at')
+      .select('id, kind, title, body, read, prospect_id, screen, stage, created_at, prospect:prospects ( archived_at )')
       .eq('user_id', user.id)
       .gte('created_at', cutoff)
       .order('created_at', { ascending: false })
       .limit(40)
-    setItems(data ?? [])
+    setItems((data ?? []).filter(n => !n.prospect?.archived_at))
     setLoading(false)
   }, [user.id])
 

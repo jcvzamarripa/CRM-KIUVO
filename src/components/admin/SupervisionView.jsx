@@ -50,7 +50,7 @@ function useFieldDay(dateStr) {
       supabase.from('profiles').select('id, full_name, initials, avatar_color, role').order('full_name'),
       supabase.from('seller_goals').select('seller_id, goal_visitas, goal_prospectos').eq('period', 'Día'),
       supabase.from('visits')
-        .select('id, seller_id, kind, lat, lng, accuracy_m, distance_m, photo_path, outcome, loss_reason, verification, notes, created_at, synced_at, prospect:prospects ( id, name, address )')
+        .select('id, seller_id, kind, lat, lng, accuracy_m, distance_m, photo_path, outcome, loss_reason, verification, notes, created_at, synced_at, prospect:prospects ( id, name, address ), business:businesses ( name, street, ext_num )')
         .gte('created_at', from).lt('created_at', to)
         .order('created_at', { ascending: true }),
       supabase.from('prospects').select('owner_id').gte('created_at', from).lt('created_at', to),
@@ -65,7 +65,14 @@ function useFieldDay(dateStr) {
     const error = profilesRes.error || visitsRes.error
     if (error) { setState(s => ({ ...s, loading: false, error: error.message })); return }
 
-    const visits = visitsRes.data || []
+    // Una visita de ruta sin interés no genera prospecto: se nombra por el negocio
+    const visits = (visitsRes.data || []).map(v => ({
+      ...v,
+      prospect: v.prospect || (v.business && {
+        name: v.business.name,
+        address: [v.business.street, v.business.ext_num].filter(Boolean).join(' '),
+      }),
+    }))
     const goals = Object.fromEntries((goalsRes.data || []).map(g => [g.seller_id, g]))
     const countBy = (rows, key) => (rows || []).reduce((m, r) => { m[r[key]] = (m[r[key]] || 0) + 1; return m }, {})
     const newBy = countBy(prospectsRes.data, 'owner_id')

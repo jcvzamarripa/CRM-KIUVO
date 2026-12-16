@@ -11,7 +11,8 @@ function fmtLast(ts) {
   return `Hace ${Math.floor(diff / 30)} mes${Math.floor(diff / 30) > 1 ? 'es' : ''}`
 }
 
-export function useAdminProspects() {
+/** soloActivos: sin los archivados (app de vendedores). El admin ve todos. */
+export function useAdminProspects({ soloActivos = false } = {}) {
   const [prospects, setProspects] = useState([])
   const [loading,   setLoading]   = useState(true)
 
@@ -24,19 +25,22 @@ export function useAdminProspects() {
 
     setLoading(true)
 
+    let consulta = supabase
+      .from('prospects')
+      .select(`
+        id, name, company, contact, phone, email, address,
+        lat, lng, stage_id, value, notes,
+        health, days_in_stage, stage_entered_at, last_contact_at,
+        created_at, updated_at,
+        owner:profiles (
+          id, full_name, initials, avatar_color
+        )
+      `)
+      .order('created_at', { ascending: false })
+    if (soloActivos) consulta = consulta.is('archived_at', null)
+
     const [{ data, error }, { data: visits }, { data: quotes }] = await Promise.all([
-      supabase
-        .from('prospects')
-        .select(`
-          id, name, company, contact, phone, email, address,
-          lat, lng, stage_id, value, notes,
-          health, days_in_stage, stage_entered_at, last_contact_at,
-          created_at, updated_at,
-          owner:profiles (
-            id, full_name, initials, avatar_color
-          )
-        `)
-        .order('created_at', { ascending: false }),
+      consulta,
       supabase
         .from('visits')
         .select('prospect_id, created_at'),
@@ -119,7 +123,7 @@ export function useAdminProspects() {
 
     setProspects(mapped)
     setLoading(false)
-  }, [])
+  }, [soloActivos])
 
   useEffect(() => { fetch() }, [fetch])
 

@@ -4,6 +4,7 @@ import Icon from '../shared/Icon'
 import { Card, Pill, Empty, Bone } from '../ui'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
+import { RESULTADOS, pinHtml } from '../../lib/resultados'
 
 const STAGE_PRIORITY = { cierre: 5, negociacion: 4, cotizacion: 3, presentacion: 2, prospeccion: 1 }
 const DEFAULT_CENTER = [20.5888, -100.3895]
@@ -73,8 +74,8 @@ function MapView({ prospects, routeProspects }) {
       const s = STAGE_BY_ID[pin.stage_id] ?? STAGE_BY_ID['prospeccion']
       const icon = Lf.divIcon({
         className: '',
-        html: `<div style="width:30px;height:30px;background:${s.color};border:2px solid #fff;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 2px 8px rgba(0,0,0,0.3)"></div>`,
-        iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -32],
+        html: pinHtml(pin.resultado, { fondo: s.color, size: 32 }),
+        iconSize: [32, 32], iconAnchor: [16, 16], popupAnchor: [0, -18],
       })
       const marker = Lf.marker([pin.lat, pin.lng], { icon }).addTo(map)
       const popup = document.createElement('div')
@@ -91,15 +92,6 @@ function MapView({ prospects, routeProspects }) {
       popup.append(pName, pAddr, pStage)
       marker.bindPopup(popup, { maxWidth: 240 })
       layersRef.current.push(marker)
-    })
-
-    // Route order numbers on top
-    routeProspects?.forEach((pin, order) => {
-      const cm = Lf.circleMarker([pin.lat, pin.lng], {
-        radius: 9, fillColor: '#D9F25A', color: '#0E0E0E', weight: 2, fillOpacity: 1,
-      }).addTo(map)
-        .bindTooltip(`${order + 1}`, { permanent: true, direction: 'center', className: 'leaflet-order-tooltip' })
-      layersRef.current.push(cm)
     })
 
     // Fit all pins in view
@@ -136,13 +128,29 @@ export default function MapScreen() {
 
   const load = useCallback(async () => {
     setLoading(true)
-    const { data } = await supabase
-      .from('prospects')
-      .select('id, name, stage_id, address, lat, lng, value')
-      .eq('owner_id', user.id)
-      .not('lat', 'is', null)
-      .not('lng', 'is', null)
-    setProspects(data ?? [])
+    const [{ data }, { data: visitas }] = await Promise.all([
+      supabase
+        .from('prospects')
+        .select('id, name, stage_id, address, lat, lng, value')
+        .eq('owner_id', user.id)
+        .is('archived_at', null)
+        .not('lat', 'is', null)
+        .not('lng', 'is', null),
+      supabase
+        .from('visits')
+        .select('prospect_id, outcome')
+        .eq('seller_id', user.id)
+        .not('outcome', 'is', null)
+        .not('prospect_id', 'is', null)
+        .order('created_at', { ascending: false }),
+    ])
+    const ultimo = {}
+    visitas?.forEach(v => { ultimo[v.prospect_id] ??= v.outcome })
+    const resultado = p =>
+      p.stage_id === 'cierre' ? 'venta'
+      : p.stage_id === 'repositorio' ? 'no_interesa'
+      : ultimo[p.id] || (p.stage_id === 'cotizacion' || p.stage_id === 'negociacion' ? 'cotizacion' : null)
+    setProspects((data ?? []).map(p => ({ ...p, resultado: resultado(p) })))
     setLoading(false)
   }, [user.id])
 
@@ -162,7 +170,8 @@ export default function MapScreen() {
   }, [user.id, load])
 
   // Route: most-advanced stage first, up to 8 stops
-  const routeProspects = [...prospects]
+  const routeProspects = prospects
+    .filter(p => p.stage_id !== 'cierre' && p.stage_id !== 'repositorio')
     .sort((a, b) => (STAGE_PRIORITY[b.stage_id] ?? 0) - (STAGE_PRIORITY[a.stage_id] ?? 0))
     .slice(0, 8)
 
@@ -201,15 +210,9 @@ export default function MapScreen() {
 
       {/* Legend */}
       <div style={{ margin: '12px 14px 0', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {['prospeccion','presentacion','cotizacion','negociacion','cierre'].map(id => {
-          const s = STAGE_BY_ID[id]
-          return (
-            <Pill key={id} style={{ background: 'var(--surface)' }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: s.color }} />
-              {s.label}
-            </Pill>
-          )
-        })}
+        {RESULTADOS.map(r => (
+          <Pill key={r.id} icon={r.icon} style={{ background: r.color, color: r.tinta }}>{r.label}</Pill>
+        ))}
       </div>
 
       {/* Route card */}

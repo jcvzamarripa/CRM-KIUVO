@@ -10,7 +10,7 @@ export function useFunnelCounts() {
 
   const load = useCallback(async () => {
     const { data } = supabase
-      ? await supabase.from('prospects').select('stage_id, health').eq('owner_id', user.id)
+      ? await supabase.from('prospects').select('stage_id, health').eq('owner_id', user.id).is('archived_at', null)
       : { data: [] }
 
     // Build per-stage counts from the flat list

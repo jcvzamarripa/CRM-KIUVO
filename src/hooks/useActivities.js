@@ -63,7 +63,8 @@ export function useActivities({ limit = 50 } = {}) {
       .select(`
         id, kind, notes, created_at, outcome, verification, distance_m,
         seller:profiles ( full_name, initials, avatar_color ),
-        prospect:prospects ( name )
+        prospect:prospects ( name ),
+        business:businesses ( name )
       `)
       .order('created_at', { ascending: false })
       .limit(limit)
@@ -106,8 +107,8 @@ export function useActivities({ limit = 50 } = {}) {
         kind:        v.kind || 'visit',
         who:         v.seller?.full_name  || 'Vendedor',
         what:        KIND_LABELS.visit,
-        target:      v.prospect?.name    || '',
-        prospect:    v.prospect?.name    || '',
+        target:      (v.prospect?.name || v.business?.name)    || '',
+        prospect:    (v.prospect?.name || v.business?.name)    || '',
         time:        fmtTime(v.created_at),
         timeStr:     new Date(v.created_at).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false }),
         date:        v.created_at ? v.created_at.slice(0, 10) : '',

@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react'
 import Icon from '../shared/Icon'
+import { RESULTADO_POR_ID, pinHtml } from '../../lib/resultados'
 import { Card, Pill, Button, Avatar, Empty, Bone, SearchInput, Segmented } from '../ui'
 import { useTerritory } from '../../hooks/useTerritory'
 import { useSellers } from '../../hooks/useSellers'
@@ -185,13 +186,11 @@ function MapCanvas({ formas, puntos = [], ruta = [], selectedId, onPick, onPunto
       const m = Lf.marker([p.lat, p.lng], {
         icon: Lf.divIcon({
           className: '',
-          html: `<div style="
-            width:22px;height:22px;border-radius:50%;
-            background:${hecha ? '#1D9E75' : '#185FA5'};color:#fff;
-            font:600 11px/22px system-ui;text-align:center;
-            box-shadow:0 1px 4px rgba(0,0,0,.4)">${p.orden}</div>`,
-          iconSize: [22, 22],
-          iconAnchor: [11, 11],
+          html: pinHtml(hecha ? p.outcome : null, {
+            texto: p.orden, size: 26, fondo: hecha ? '#1D9E75' : '#185FA5', tinta: '#fff',
+          }),
+          iconSize: [26, 26],
+          iconAnchor: [13, 13],
         }),
       })
       m.bindPopup(
@@ -587,6 +586,13 @@ export default function TerritoryView() {
                     <span style={{ display: 'block', fontSize: 12.5, color: 'var(--fg-secondary)', marginTop: 2 }}>
                       {[p.calle, p.numero].filter(Boolean).join(' ') || 'Sin dirección'}
                     </span>
+                    {p.status === 'hecha' && RESULTADO_POR_ID[p.outcome] && (
+                      <span style={{ display: 'block', marginTop: 4 }}>
+                        <Pill tone={RESULTADO_POR_ID[p.outcome].tone} icon={RESULTADO_POR_ID[p.outcome].icon}>
+                          {RESULTADO_POR_ID[p.outcome].label}
+                        </Pill>
+                      </span>
+                    )}
                     {p.giro && (
                       <span style={{
                         display: 'block', fontSize: 11.5, color: 'var(--fg-tertiary)', marginTop: 2,

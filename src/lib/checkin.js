@@ -50,3 +50,41 @@ export async function replayCheckIn(item) {
   await sendCheckIn({ visit, task, photoBlob })
   if (hasPhoto) deletePhoto(visit.id).catch(() => {})
 }
+
+// ── Paradas de la ruta ───────────────────────────────────────────────────────
+
+/** Sin código del servidor = no hubo respuesta: es la señal, no un rechazo. */
+export const esFallaDeRed = e => !e?.code && !e?.status && !e?.statusCode
+
+/**
+ * Sube la foto y registra la parada. La base crea en una sola operación la
+ * visita, el prospecto en el embudo y la cita o tarea. Repetirla es seguro.
+ */
+export async function sendParada({ payload, sellerId, photoBlob }) {
+  let photo_path = null
+  if (photoBlob) {
+    photo_path = `${sellerId}/${payload.visit_id}.jpg`
+    const { error } = await supabase.storage
+      .from('visit-photos')
+      .upload(photo_path, photoBlob, { contentType: 'image/jpeg', upsert: false })
+    if (error && !/exist|duplicate/i.test(error.message || '')) throw error
+  }
+  const { data, error } = await supabase.rpc('registrar_parada', { p: { ...payload, photo_path } })
+  if (error) throw error
+  return data
+}
+
+export async function queueParada({ payload, sellerId, photoBlob }) {
+  let hasPhoto = false
+  if (photoBlob) {
+    try { await putPhoto(payload.visit_id, photoBlob); hasPhoto = true } catch { /* sin IndexedDB: se envía sin foto */ }
+  }
+  enqueue({ type: 'PARADA', table: 'visits', payload: { payload, sellerId, hasPhoto } })
+}
+
+export async function replayParada(item) {
+  const { payload, sellerId, hasPhoto } = item.payload
+  const photoBlob = hasPhoto ? await getPhoto(payload.visit_id).catch(() => null) : null
+  await sendParada({ payload, sellerId, photoBlob })
+  if (hasPhoto) deletePhoto(payload.visit_id).catch(() => {})
+}
