@@ -48,7 +48,7 @@ self.addEventListener('fetch', event => {
   }
 
   // Navegación SPA → servir index.html desde cache (funciona offline)
-  if (request.mode === 'navigate') {
+  if (request.mode === 'navigate' && url.pathname !== '/privacidad.html') {
     event.respondWith(
       caches.match('/index.html').then(cached => cached || fetch(request))
     )
