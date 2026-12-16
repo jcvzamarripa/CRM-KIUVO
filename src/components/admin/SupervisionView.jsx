@@ -64,7 +64,7 @@ function useFieldDay(dateStr) {
         .order('due_date', { ascending: true }),
       supabase.from('v_rutas').select('id, seller_id, titulo, sector_code, turno, paradas, hechas, reserva')
         .eq('fecha', dateStr).neq('status', 'cancelada').not('seller_id', 'is', null),
-      supabase.from('v_tiempos_ruta').select('*')
+      supabase.from('v_kpis_ruta').select('*')
         .gte('fin', localDateStr(addDays(-30, new Date(from)))),
     ])
 
@@ -384,6 +384,15 @@ export default function SupervisionView() {
   const mapVisits = useMemo(() => visits.filter(v => !sellerId || v.seller_id === sellerId), [visits, sellerId])
   const shownTasks = tasks.filter(t => !t.done_at && (!sellerId || t.seller_id === sellerId))
 
+  // De un tiempo a su recorrido: ese día, ese vendedor, con mapa e intervalos
+  const mapaRef = useRef(null)
+  const verRuta = useCallback(t => {
+    setDateStr(localDateStr(new Date(t.inicio)))
+    setSellerId(t.seller_id)
+    setOnlyFlagged(false)
+    setTimeout(() => mapaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 900)
+  }, [])
+
   const pickFromMap = useCallback(id => {
     setOnlyFlagged(false)
     setPicked(id)
@@ -432,9 +441,9 @@ export default function SupervisionView() {
         <Tile tone={flagged ? 'lilac' : undefined} value={loading ? '–' : flagged} label="Con alerta" sub="Lejos, sin ubicación o sin foto" />
       </div>
 
-      {!loading && <TiemposRuta tiempos={tiempos} rutas={rutas} sellersById={sellersById} dateStr={dateStr} sellerId={sellerId} />}
+      {(!loading || tiempos.length > 0) && <TiemposRuta onVer={verRuta} tiempos={tiempos} rutas={rutas} sellersById={sellersById} dateStr={dateStr} sellerId={sellerId} />}
 
-      <div className="sv-grid">
+      <div className="sv-grid" ref={mapaRef}>
         {/* Vendedores */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div className="k-display" style={{ fontSize: 20, fontWeight: 700, margin: '0 4px' }}>Equipo</div>
