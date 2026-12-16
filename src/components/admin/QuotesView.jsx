@@ -1,14 +1,12 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { pdf } from '@react-pdf/renderer'
 import Icon from '../shared/Icon'
 import { Button, IconButton, Card, Pill, Chip, Label, Segmented, Field, Avatar, Empty } from '../ui'
 import { useSellers } from '../../hooks/useSellers'
 import { useAdminProspects } from '../../hooks/useAdminProspects'
 import { useProducts } from '../../hooks/useProducts'
-import { telefono10 } from '../../lib/siguiente'
 import { supabase } from '../../lib/supabase'
 import { useQuoteHistory } from '../../hooks/useQuoteHistory'
-import { QuotePDFDoc } from '../../lib/quotePDF'
+import { generarPDF, enlacePDF, urlWhatsApp } from '../../lib/enviarCotizacion'
 import { saveFile } from '../../lib/saveFile'
 
 
@@ -22,21 +20,6 @@ const STATUS = {
 const fmt = n => '$' + n.toLocaleString('es-MX')
 const sellerName  = (sellers, init) => sellers.find(s => s.init === init)?.name  || init
 const sellerColor = (sellers, init) => sellers.find(s => s.init === init)?.color
-
-/** WhatsApp con el mensaje escrito; sin número guardado, deja escoger el chat. */
-function enlaceWhatsApp({ telefono, contacto, seller_full_name, productos, total, conIva }) {
-  const tel = telefono10(telefono)
-  const texto = [
-    `Hola${contacto ? ` ${contacto}` : ''}, le escribimos de KIUVO. Le compartimos su cotización:`,
-    '',
-    ...productos.map(i => `• ${i.qty} × ${i.name}`),
-    '',
-    `*Total: ${fmt(total)}*${conIva ? ' (IVA incluido)' : ''}`,
-    '',
-    `Le atiende ${seller_full_name}. La cotización tiene vigencia de 15 días.`,
-  ].join('\n')
-  return `https://wa.me/${tel ? `52${tel}` : ''}?text=${encodeURIComponent(texto)}`
-}
 
 // ─── QtyInput: allows free typing; commits on blur ───────────────────────────
 function QtyInput({ qty, onChange, style }) {
@@ -161,16 +144,27 @@ function NewQuotePanel({ onClose, onSave, sellers = [], prospects = [], products
           .update({ archived_at: null, owner_id: vendedor.id }).eq('id', prospect.id)
         if (pErr) throw pErr
       }
-      // Al pasar a enviada, la base mueve el embudo del vendedor
+      let aviso = ''
       if (status === 'sent') {
-        const { error: sErr } = await supabase.from('quotes').update({ status: 'sent' }).eq('id', id)
-        if (sErr) throw sErr
-        if (ventana) ventana.location.href = enlaceWhatsApp({
-          telefono: prospect.phone, contacto: prospect.contact === prospect.name ? '' : prospect.contact,
-          seller_full_name: vendedor.name, productos: items, total, conIva,
-        })
+        const q = {
+          id, sellerId: vendedor.id, sellerName: vendedor.name, prospectName: prospect.name,
+          contacto: prospect.contact, telefono: prospect.phone, total, conIva,
+          pago: conIva ? 'Tarjeta / terminal' : 'Efectivo',
+          productos: items.map(i => ({ name: i.name, qty: i.qty })),
+        }
+        try {
+          const enlace = await enlacePDF(q)
+          // Al pasar a enviada, la base mueve el embudo del vendedor
+          const { error: sErr } = await supabase.from('quotes').update({ status: 'sent' }).eq('id', id)
+          if (sErr) throw sErr
+          if (ventana) ventana.location.href = urlWhatsApp(q, enlace)
+          else aviso = 'El navegador bloqueó la ventana. Toca "Mandar por WhatsApp".'
+        } catch (e) {
+          ventana?.close()
+          aviso = `Quedó guardada como borrador, pero no se pudo mandar: ${e.message}`
+        }
       }
-      onSave(id)
+      onSave(id, aviso)
       onClose()
     } catch (e) {
       ventana?.close()
@@ -437,49 +431,7 @@ export default function QuotesView() {
   async function generateAndDownloadPDF(quote) {
     setDownloading(quote.id)
     try {
-      const { data: items } = await supabase
-        .from('quote_items')
-        .select('product_name, sku, unit, quantity, unit_price, discount_pct')
-        .eq('quote_id', quote.id)
-
-      const pdfItems = (items || []).map((item, idx) => {
-        const rawDisc = item.discount_pct ?? 0
-        const isSpecialPrice = rawDisc === -1
-        const discountPct = isSpecialPrice ? 0 : rawDisc
-        const listPrice = discountPct > 0
-          ? item.unit_price / (1 - discountPct / 100)
-          : item.unit_price
-        return {
-          id: idx, name: item.product_name, sku: item.sku || '',
-          unit: item.unit || 'u.', qty: item.quantity,
-          price: listPrice, discountPct, isSpecialPrice,
-        }
-      })
-
-      // Pre-fetch logo as base64 so the PDF worker doesn't need a separate request
-      let logoDataUrl = null
-      try {
-        const logoRes = await fetch(window.location.origin + '/kiuvo-logo.png')
-        if (logoRes.ok) {
-          const logoBytes = new Uint8Array(await logoRes.arrayBuffer())
-          let binary = ''
-          logoBytes.forEach(b => { binary += String.fromCharCode(b) })
-          logoDataUrl = `data:image/png;base64,${btoa(binary)}`
-        }
-      } catch (_) { /* logo fetch failed — PDF will use fallback K box */ }
-
-      const blob = await pdf(
-        <QuotePDFDoc
-          quoteId={quote.id}
-          prospectName={quote.prospect}
-          sellerName={quote.seller_full_name}
-          items={pdfItems}
-          date={quote.createdAt ? new Date(quote.createdAt) : new Date()}
-          conIva={quote.conIva ?? true}
-          paymentTerms={quote.pago}
-          logoUrl={logoDataUrl}
-        />
-      ).toBlob()
+      const blob = await generarPDF(quote.original)
 
       await saveFile(blob, `cotizacion-${quote.shortId || quote.id.slice(0, 8)}.pdf`)
     } catch (err) {
@@ -513,14 +465,14 @@ export default function QuotesView() {
       createdAt:        q.createdAt,
       due:              dueLabel,
       pdfPath:          q.pdfPath,
-      contacto:         q.contacto,
-      telefono:         q.telefono,
+      original:         q,
     }
   })
 
   const [elegir, setElegir] = useState(null)   // recién guardada: se abre en cuanto llega
   const [aviso,  setAviso]  = useState('')
-  function handleNewQuote(id) { setElegir(id); reload(); recargarProspectos() }
+  const [mandando, setMandando] = useState(false)
+  function handleNewQuote(id, texto) { setElegir(id); setAviso(texto || ''); reload(); recargarProspectos() }
   const nueva = elegir && quotes.find(q => q.id === elegir)
   useEffect(() => {
     if (nueva) { setSelected(nueva); setElegir(null) }
@@ -530,17 +482,22 @@ export default function QuotesView() {
     setAviso('')
     // La ventana se abre pegada al clic; después de esperar, el navegador la bloquearía
     const ventana = window.open('', '_blank')
-    const { data, error } = await supabase.from('quote_items').select('product_name, quantity').eq('quote_id', q.id)
-    if (error) { ventana?.close(); setAviso(`No se pudo abrir: ${error.message}`); return }
-    const url = enlaceWhatsApp({ ...q, productos: data.map(i => ({ name: i.product_name, qty: i.quantity })) })
-    if (ventana) ventana.location.href = url
-    else setAviso('El navegador bloqueó la ventana de WhatsApp. Permite las ventanas emergentes.')
-    if (q.status === 'draft') {
-      const { error: err } = await supabase.from('quotes').update({ status: 'sent' }).eq('id', q.id)
-      if (err) { setAviso(`Sigue como borrador: ${err.message}`); return }
-      setSelected({ ...q, status: 'sent' })
+    setMandando(true)
+    try {
+      const enlace = await enlacePDF(q.original)
+      if (q.status === 'draft') {
+        const { error } = await supabase.from('quotes').update({ status: 'sent' }).eq('id', q.id)
+        if (error) throw error
+        setSelected({ ...q, status: 'sent' })
+      }
+      if (ventana) ventana.location.href = urlWhatsApp(q.original, enlace)
+      else setAviso('El navegador bloqueó la ventana de WhatsApp. Permite las ventanas emergentes.')
       reload()
+    } catch (e) {
+      ventana?.close()
+      setAviso(`No se pudo mandar: ${e.message}`)
     }
+    setMandando(false)
   }
 
   function handleExportCSV() {
@@ -566,6 +523,7 @@ export default function QuotesView() {
 
   function selectQuote(q) {
     setSelected(prev => prev?.id === q.id ? null : q)
+    setAviso('')
     setConfirmDelete(false)
     setShowItems(false)
     setQuoteItems([])
@@ -800,7 +758,7 @@ export default function QuotesView() {
               <Button block icon="download" loading={downloading === selected.id} onClick={() => generateAndDownloadPDF(selected)}>
                 {downloading === selected.id ? 'Generando PDF…' : 'Descargar PDF'}
               </Button>
-              <Button variant="soft" block icon="brand-whatsapp" onClick={() => mandarWhatsApp(selected)}>Mandar por WhatsApp</Button>
+              <Button variant="soft" block icon="brand-whatsapp" loading={mandando} onClick={() => mandarWhatsApp(selected)}>Mandar por WhatsApp</Button>
               {aviso && <div style={{ color: 'var(--coral-fg)', fontSize: 13 }}>{aviso}</div>}
               <Button
                 variant="soft" block

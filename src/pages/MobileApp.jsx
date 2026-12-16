@@ -141,7 +141,7 @@ export default function MobileApp({ dark, onToggleDark }) {
       <div style={{ background: 'var(--bg)', minHeight: '100%', padding: '14px 14px 120px' }}>
         <div className="k-h1" style={{ margin: '4px 4px 16px' }}>Más opciones</div>
         <Card flush>
-          <MenuRow icon="file-invoice" title="Mis cotizaciones" sub="Historial y descarga de PDFs" onClick={() => setMasSubScreen('cotizaciones')} />
+          <MenuRow icon="file-invoice" title="Mis cotizaciones" sub="Historial, WhatsApp y PDF" onClick={() => setMasSubScreen('cotizaciones')} />
           <MenuRow icon="user-circle" title="Perfil" sub="Foto, nombre y preferencias" onClick={() => setMasSubScreen('perfil')} />
         </Card>
         <Card flush style={{ marginTop: 12 }}>

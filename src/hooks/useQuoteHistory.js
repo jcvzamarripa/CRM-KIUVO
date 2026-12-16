@@ -20,10 +20,10 @@ export function useQuoteHistory({ sellerId = null, limit = 200 } = {}) {
     let q = supabase
       .from('quotes')
       .select(`
-        id, status, total, notes, created_at, pdf_path, quote_number, iva, payment_method,
+        id, seller_id, status, total, notes, created_at, pdf_path, quote_number, iva, payment_method,
         prospect:prospects ( name, contact, phone ),
         seller:profiles ( full_name, initials, avatar_color ),
-        items:quote_items ( id )
+        items:quote_items ( id, product_name, quantity )
       `)
       .order('created_at', { ascending: false })
       .limit(limit)
@@ -41,6 +41,7 @@ export function useQuoteHistory({ sellerId = null, limit = 200 } = {}) {
     setQuotes((data ?? []).map(r => ({
       id:           r.id,
       shortId:      r.id.slice(0, 8).toUpperCase(),
+      sellerId:     r.seller_id,
       quoteNumber:  r.quote_number || null,
       conIva:       r.iva == null || Number(r.iva) > 0,
       pago:         r.payment_method || '',
@@ -56,6 +57,7 @@ export function useQuoteHistory({ sellerId = null, limit = 200 } = {}) {
       sellerInit:   r.seller?.initials    || '?',
       sellerColor:  r.seller?.avatar_color || '#888',
       itemCount:    r.items?.length || 0,
+      productos:    (r.items || []).map(i => ({ name: i.product_name, qty: i.quantity })),
     })))
     setLoading(false)
   }, [sellerId, limit])

@@ -1,10 +1,9 @@
-import React, { useState } from 'react'
-import { pdf } from '@react-pdf/renderer'
+import React, { useState, useEffect } from 'react'
 import Icon from '../shared/Icon'
 import { IconButton, Card, Pill, Segmented, SearchInput, Empty, Bone } from '../ui'
 import { useAuth } from '../../contexts/AuthContext'
 import { useQuoteHistory } from '../../hooks/useQuoteHistory'
-import { QuotePDFDoc } from '../../lib/quotePDF'
+import { generarPDF, enlacePDF, enlacesListos, urlWhatsApp } from '../../lib/enviarCotizacion'
 import { supabase } from '../../lib/supabase'
 import { saveFile } from '../../lib/saveFile'
 
@@ -29,54 +28,51 @@ export default function SellerQuotesScreen({ onBack }) {
   const { user } = useAuth()
   const { quotes, loading, reload } = useQuoteHistory({ sellerId: user?.id })
   const [downloading, setDownloading] = useState(null) // quote id being downloaded
+  const [enlaces, setEnlaces] = useState({})
+  const [mandando, setMandando] = useState(null)
+  const [aviso, setAviso] = useState('')
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
+
+  useEffect(() => {
+    let vigente = true
+    enlacesListos(quotes).then(e => { if (vigente) setEnlaces(e) }).catch(() => {})
+    return () => { vigente = false }
+  }, [quotes])
+
+  // Con el enlace listo WhatsApp abre en el mismo toque; si el PDF no estaba en
+  // la nube (cotizó sin señal), se sube primero.
+  async function mandar(q) {
+    setAviso('')
+    const marcarEnviada = async () => {
+      if (q.status !== 'draft') return
+      await supabase.from('quotes').update({ status: 'sent' }).eq('id', q.id)
+      reload()
+    }
+    if (enlaces[q.id]) {
+      window.open(urlWhatsApp(q, enlaces[q.id], { deVendedor: true }), '_blank')
+      return marcarEnviada()
+    }
+    const ventana = window.open('', '_blank')
+    setMandando(q.id)
+    try {
+      const enlace = await enlacePDF(q)
+      setEnlaces(e => ({ ...e, [q.id]: enlace }))
+      if (ventana) ventana.location.href = urlWhatsApp(q, enlace, { deVendedor: true })
+      else setAviso('Ya está listo el PDF. Toca otra vez el botón de WhatsApp.')
+      await marcarEnviada()
+    } catch (e) {
+      ventana?.close()
+      setAviso('No se pudo preparar el PDF. Revisa tu señal e intenta otra vez.')
+      console.error('[mandar]', e)
+    }
+    setMandando(null)
+  }
 
   async function handleDownload(q) {
     setDownloading(q.id)
     try {
-      const { data: items } = await supabase
-        .from('quote_items')
-        .select('product_name, sku, unit, quantity, unit_price, discount_pct')
-        .eq('quote_id', q.id)
-      const pdfItems = (items || []).map((item, idx) => {
-        const rawDisc = item.discount_pct ?? 0
-        const isSpecialPrice = rawDisc === -1
-        const discountPct = isSpecialPrice ? 0 : rawDisc
-        const listPrice = discountPct > 0
-          ? item.unit_price / (1 - discountPct / 100)
-          : item.unit_price
-        return {
-          id: idx, name: item.product_name, sku: item.sku || '',
-          unit: item.unit || 'u.', qty: item.quantity,
-          price: listPrice, discountPct, isSpecialPrice,
-        }
-      })
-
-      // Pre-fetch logo as base64 so the PDF worker doesn't need a separate request
-      let logoDataUrl = null
-      try {
-        const logoRes = await fetch(window.location.origin + '/kiuvo-logo.png')
-        if (logoRes.ok) {
-          const logoBytes = new Uint8Array(await logoRes.arrayBuffer())
-          let binary = ''
-          logoBytes.forEach(b => { binary += String.fromCharCode(b) })
-          logoDataUrl = `data:image/png;base64,${btoa(binary)}`
-        }
-      } catch (_) { /* logo fetch failed — PDF will use fallback K box */ }
-
-      const blob = await pdf(
-        <QuotePDFDoc
-          quoteId={q.id}
-          prospectName={q.prospectName}
-          sellerName={q.sellerName}
-          items={pdfItems}
-          date={q.createdAt ? new Date(q.createdAt) : new Date()}
-          conIva={q.conIva}
-          paymentTerms={q.pago}
-          logoUrl={logoDataUrl}
-        />
-      ).toBlob()
+      const blob = await generarPDF(q)
       const safeName = (q.prospectName || 'cotizacion').replace(/[/\\:*?"<>|]/g, '').trim()
       await saveFile(blob, q.quoteNumber
         ? `${safeName} - ${q.quoteNumber}.pdf`
@@ -122,6 +118,7 @@ export default function SellerQuotesScreen({ onBack }) {
       </div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '8px 14px 120px' }}>
+        {aviso && <Card style={{ background: 'var(--coral-soft)', color: 'var(--coral-fg)', fontSize: 14, marginBottom: 8 }}>{aviso}</Card>}
         {loading ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 8 }}>
             {[0, 1, 2].map(i => <Bone key={i} h={84} r="var(--r-lg)" />)}
@@ -134,7 +131,7 @@ export default function SellerQuotesScreen({ onBack }) {
               <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, margin: '10px 4px' }}>
                 <span className="k-h3" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{prospect}</span>
                 <span style={{ fontSize: 13, color: 'var(--fg-tertiary)', flexShrink: 0 }}>
-                  {qs.length} cotización{qs.length !== 1 ? 'es' : ''}
+                  {qs.length} {qs.length === 1 ? 'cotización' : 'cotizaciones'}
                 </span>
               </div>
 
@@ -160,6 +157,18 @@ export default function SellerQuotesScreen({ onBack }) {
 
                       <button
                         className="k-iconbtn k-iconbtn--ink"
+                        onClick={() => mandar(q)}
+                        disabled={mandando === q.id}
+                        aria-label="Mandar por WhatsApp"
+                        title="Mandar por WhatsApp"
+                        style={{ opacity: mandando === q.id ? 0.6 : 1 }}
+                      >
+                        {mandando === q.id
+                          ? <span className="k-spin" style={{ display: 'inline-flex' }}><Icon name="loader" size={20} /></span>
+                          : <Icon name="brand-whatsapp" size={20} />}
+                      </button>
+                      <button
+                        className="k-iconbtn k-iconbtn--soft"
                         onClick={() => handleDownload(q)}
                         disabled={isDown}
                         aria-label="Descargar PDF"

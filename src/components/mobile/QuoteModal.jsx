@@ -219,9 +219,14 @@ function SuccessView({ items, prospectId, prospectName, contactName, prospectEma
 
         <input className="k-input" type="tel" inputMode="tel" aria-label="WhatsApp del cliente" value={numero}
           onChange={e => setNumero(e.target.value)} placeholder="WhatsApp del cliente (10 dígitos)" />
-        <Button variant="accent" size="lg" block icon="brand-whatsapp" disabled={!telefono10(numero)} onClick={mandarAlNumero}>
+        <Button variant="accent" size="lg" block icon="brand-whatsapp" disabled={!pdfLink || !telefono10(numero)} onClick={mandarAlNumero}>
           Mandar por WhatsApp
         </Button>
+        {!pdfLink && (
+          <div style={{ fontSize: 14, color: 'var(--fg-secondary)', textAlign: 'center' }}>
+            Ya quedó guardada. Cuando tengas señal, mándala con su PDF desde Más → Mis cotizaciones.
+          </div>
+        )}
         <Button variant="primary" block icon="send" loading={sharing} disabled={!pdfFile} onClick={handleWhatsApp}>
           {sharing ? 'Compartiendo…' : 'Compartir el PDF'}
         </Button>
