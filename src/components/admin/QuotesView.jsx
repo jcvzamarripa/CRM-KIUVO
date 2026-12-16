@@ -6,7 +6,7 @@ import { useAdminProspects } from '../../hooks/useAdminProspects'
 import { useProducts } from '../../hooks/useProducts'
 import { supabase } from '../../lib/supabase'
 import { useQuoteHistory } from '../../hooks/useQuoteHistory'
-import { generarPDF, enlacePDF, urlWhatsApp } from '../../lib/enviarCotizacion'
+import { generarPDF, guardarPDF, nombrePDF, urlWhatsApp } from '../../lib/enviarCotizacion'
 import { saveFile } from '../../lib/saveFile'
 
 
@@ -17,6 +17,7 @@ const STATUS = {
   rejected: { label: 'Rechazada', tone: 'coral' },
 }
 
+const ADJUNTA = 'El PDF se descargó. Arrástralo al chat de WhatsApp que se abrió.'
 const fmt = n => '$' + n.toLocaleString('es-MX')
 const sellerName  = (sellers, init) => sellers.find(s => s.init === init)?.name  || init
 const sellerColor = (sellers, init) => sellers.find(s => s.init === init)?.color
@@ -147,18 +148,20 @@ function NewQuotePanel({ onClose, onSave, sellers = [], prospects = [], products
       let aviso = ''
       if (status === 'sent') {
         const q = {
-          id, sellerId: vendedor.id, sellerName: vendedor.name, prospectName: prospect.name,
+          id, quoteNumber: (ultimo?.quote_number ?? 0) + 1, sellerId: vendedor.id, sellerName: vendedor.name, prospectName: prospect.name,
           contacto: prospect.contact, telefono: prospect.phone, total, conIva,
           pago: conIva ? 'Tarjeta / terminal' : 'Efectivo',
           productos: items.map(i => ({ name: i.name, qty: i.qty })),
         }
         try {
-          const enlace = await enlacePDF(q)
+          const blob = await generarPDF(q)
+          await guardarPDF(q, blob)
           // Al pasar a enviada, la base mueve el embudo del vendedor
           const { error: sErr } = await supabase.from('quotes').update({ status: 'sent' }).eq('id', id)
           if (sErr) throw sErr
-          if (ventana) ventana.location.href = urlWhatsApp(q, enlace)
-          else aviso = 'El navegador bloqueó la ventana. Toca "Mandar por WhatsApp".'
+          await saveFile(blob, nombrePDF(q))
+          if (ventana) ventana.location.href = urlWhatsApp(q)
+          aviso = ventana ? ADJUNTA : 'El navegador bloqueó la ventana. Toca "Mandar por WhatsApp".'
         } catch (e) {
           ventana?.close()
           aviso = `Quedó guardada como borrador, pero no se pudo mandar: ${e.message}`
@@ -433,7 +436,7 @@ export default function QuotesView() {
     try {
       const blob = await generarPDF(quote.original)
 
-      await saveFile(blob, `cotizacion-${quote.shortId || quote.id.slice(0, 8)}.pdf`)
+      await saveFile(blob, nombrePDF(quote.original))
     } catch (err) {
       console.error('[generateAndDownloadPDF]', err)
     } finally {
@@ -484,14 +487,16 @@ export default function QuotesView() {
     const ventana = window.open('', '_blank')
     setMandando(true)
     try {
-      const enlace = await enlacePDF(q.original)
+      const blob = await generarPDF(q.original)
+      await guardarPDF(q.original, blob)
       if (q.status === 'draft') {
         const { error } = await supabase.from('quotes').update({ status: 'sent' }).eq('id', q.id)
         if (error) throw error
         setSelected({ ...q, status: 'sent' })
       }
-      if (ventana) ventana.location.href = urlWhatsApp(q.original, enlace)
-      else setAviso('El navegador bloqueó la ventana de WhatsApp. Permite las ventanas emergentes.')
+      await saveFile(blob, nombrePDF(q.original))
+      if (ventana) ventana.location.href = urlWhatsApp(q.original)
+      setAviso(ventana ? ADJUNTA : 'El navegador bloqueó la ventana de WhatsApp. Permite las ventanas emergentes.')
       reload()
     } catch (e) {
       ventana?.close()
@@ -759,7 +764,7 @@ export default function QuotesView() {
                 {downloading === selected.id ? 'Generando PDF…' : 'Descargar PDF'}
               </Button>
               <Button variant="soft" block icon="brand-whatsapp" loading={mandando} onClick={() => mandarWhatsApp(selected)}>Mandar por WhatsApp</Button>
-              {aviso && <div style={{ color: 'var(--coral-fg)', fontSize: 13 }}>{aviso}</div>}
+              {aviso && <div style={{ color: aviso === ADJUNTA ? 'var(--fg-secondary)' : 'var(--coral-fg)', fontSize: 13 }}>{aviso}</div>}
               <Button
                 variant="soft" block
                 icon={showItems ? 'chevron-up' : 'chevron-down'}

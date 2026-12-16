@@ -6,7 +6,6 @@ import { telefono10 } from './siguiente'
 
 // `q` es siempre una cotización con la forma que da useQuoteHistory.
 
-const DIAS_ENLACE = 30
 const pesos = n => '$' + Number(n || 0).toLocaleString('es-MX')
 
 async function logo() {
@@ -42,49 +41,38 @@ export async function generarPDF(q) {
   ).toBlob()
 }
 
-/** Enlace que el cliente abre sin cuenta. Si el PDF aún no está en la nube, lo sube. */
-export async function enlacePDF(q) {
-  let ruta = q.pdfPath
-  if (!ruta) {
-    ruta = `${q.sellerId}/${q.id}.pdf`
-    const { error } = await supabase.storage.from('cotizaciones')
-      .upload(ruta, await generarPDF(q), { contentType: 'application/pdf', upsert: false })
-    if (error && !/exist|duplicate/i.test(error.message || '')) throw error
-    const { error: e2 } = await supabase.from('quotes').update({ pdf_path: ruta }).eq('id', q.id)
-    if (e2) throw e2
-  }
-  const { data, error } = await supabase.storage.from('cotizaciones').createSignedUrl(ruta, DIAS_ENLACE * 86400)
-  if (error) throw error
-  return data.signedUrl
+/** Deja el PDF en la carpeta del vendedor, para que lo descargue desde su embudo. */
+export async function guardarPDF(q, blob) {
+  if (q.pdfPath) return
+  const ruta = `${q.sellerId}/${q.id}.pdf`
+  const { error } = await supabase.storage.from('cotizaciones')
+    .upload(ruta, blob, { contentType: 'application/pdf', upsert: false })
+  if (error && !/exist|duplicate/i.test(error.message || '')) throw error
+  const { error: e2 } = await supabase.from('quotes').update({ pdf_path: ruta }).eq('id', q.id)
+  if (e2) throw e2
 }
 
-/** Enlaces de varias de una vez: { id: url }. Tenerlos listos deja abrir WhatsApp en el mismo toque. */
-export async function enlacesListos(quotes) {
-  const con = quotes.filter(q => q.pdfPath)
-  if (!con.length) return {}
-  const { data } = await supabase.storage.from('cotizaciones')
-    .createSignedUrls(con.map(q => q.pdfPath), DIAS_ENLACE * 86400)
-  const porRuta = Object.fromEntries((data || []).filter(d => d.signedUrl).map(d => [d.path, d.signedUrl]))
-  return Object.fromEntries(con.filter(q => porRuta[q.pdfPath]).map(q => [q.id, porRuta[q.pdfPath]]))
+export function nombrePDF(q) {
+  const cliente = (q.prospectName || 'cotizacion').replace(/[/\\:*?"<>|]/g, '').trim()
+  return `${cliente} - ${q.quoteNumber || q.id.slice(0, 8).toUpperCase()}.pdf`
 }
 
-/**
- * WhatsApp directo al cliente con el mensaje y el PDF como enlace. Sin número
- * guardado, WhatsApp deja escoger el chat. deVendedor: lo manda el propio vendedor.
- */
-export function urlWhatsApp(q, enlace, { deVendedor = false } = {}) {
-  const tel = telefono10(q.telefono)
+/** El mensaje que acompaña al PDF. deVendedor: lo manda el propio vendedor. */
+export function mensajeWhatsApp(q, { deVendedor = false } = {}) {
   const contacto = q.contacto && q.contacto !== q.prospectName ? ` ${q.contacto}` : ''
-  const texto = [
+  return [
     deVendedor ? `Hola${contacto}, soy ${q.sellerName} de KIUVO.` : `Hola${contacto}, le escribimos de KIUVO.`,
     q.status === 'approved' ? 'Gracias por su compra. Este es el resumen:' : 'Le compartimos su cotización:',
     '',
     ...(q.productos || []).map(i => `• ${i.qty} × ${i.name}`),
     '',
     `*Total: ${pesos(q.total)}*${q.conIva ? ' (IVA incluido)' : ''}`,
-    '',
-    `Aquí la puede ver: ${enlace}`,
     ...(deVendedor ? [] : ['', `Le atiende ${q.sellerName}.`]),
   ].join('\n')
-  return `https://wa.me/${tel ? `52${tel}` : ''}?text=${encodeURIComponent(texto)}`
+}
+
+/** Abre el chat del cliente; sin número guardado, WhatsApp deja escogerlo. */
+export function urlWhatsApp(q, opciones) {
+  const tel = telefono10(q.telefono)
+  return `https://wa.me/${tel ? `52${tel}` : ''}?text=${encodeURIComponent(mensajeWhatsApp(q, opciones))}`
 }

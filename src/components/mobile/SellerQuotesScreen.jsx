@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
+import MandarPDF from '../shared/MandarPDF'
 import Icon from '../shared/Icon'
-import { IconButton, Card, Pill, Segmented, SearchInput, Empty, Bone } from '../ui'
+import { IconButton, Card, Sheet, Pill, Segmented, SearchInput, Empty, Bone } from '../ui'
 import { useAuth } from '../../contexts/AuthContext'
 import { useQuoteHistory } from '../../hooks/useQuoteHistory'
-import { generarPDF, enlacePDF, enlacesListos, urlWhatsApp } from '../../lib/enviarCotizacion'
+import { generarPDF, nombrePDF, mensajeWhatsApp } from '../../lib/enviarCotizacion'
 import { supabase } from '../../lib/supabase'
 import { saveFile } from '../../lib/saveFile'
 
@@ -28,55 +29,36 @@ export default function SellerQuotesScreen({ onBack }) {
   const { user } = useAuth()
   const { quotes, loading, reload } = useQuoteHistory({ sellerId: user?.id })
   const [downloading, setDownloading] = useState(null) // quote id being downloaded
-  const [enlaces, setEnlaces] = useState({})
-  const [mandando, setMandando] = useState(null)
+  const [mandando, setMandando] = useState(null)   // { q, archivo }
   const [aviso, setAviso] = useState('')
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
 
-  useEffect(() => {
-    let vigente = true
-    enlacesListos(quotes).then(e => { if (vigente) setEnlaces(e) }).catch(() => {})
-    return () => { vigente = false }
-  }, [quotes])
-
-  // Con el enlace listo WhatsApp abre en el mismo toque; si el PDF no estaba en
-  // la nube (cotizó sin señal), se sube primero.
+  // Al abrir la hoja se arma el PDF: cuando el vendedor toca, ya está listo
   async function mandar(q) {
     setAviso('')
-    const marcarEnviada = async () => {
-      if (q.status !== 'draft') return
-      await supabase.from('quotes').update({ status: 'sent' }).eq('id', q.id)
-      reload()
-    }
-    if (enlaces[q.id]) {
-      window.open(urlWhatsApp(q, enlaces[q.id], { deVendedor: true }), '_blank')
-      return marcarEnviada()
-    }
-    const ventana = window.open('', '_blank')
-    setMandando(q.id)
+    setMandando({ q, archivo: null })
     try {
-      const enlace = await enlacePDF(q)
-      setEnlaces(e => ({ ...e, [q.id]: enlace }))
-      if (ventana) ventana.location.href = urlWhatsApp(q, enlace, { deVendedor: true })
-      else setAviso('Ya está listo el PDF. Toca otra vez el botón de WhatsApp.')
-      await marcarEnviada()
+      const blob = await generarPDF(q)
+      setMandando(m => (m?.q.id === q.id ? { q, archivo: { blob, name: nombrePDF(q) } } : m))
     } catch (e) {
-      ventana?.close()
-      setAviso('No se pudo preparar el PDF. Revisa tu señal e intenta otra vez.')
       console.error('[mandar]', e)
+      setMandando(null)
+      setAviso('No se pudo preparar el PDF. Revisa tu señal e intenta otra vez.')
     }
-    setMandando(null)
+  }
+
+  async function marcarEnviada(q) {
+    if (q.status !== 'draft') return
+    await supabase.from('quotes').update({ status: 'sent' }).eq('id', q.id)
+    reload()
   }
 
   async function handleDownload(q) {
     setDownloading(q.id)
     try {
       const blob = await generarPDF(q)
-      const safeName = (q.prospectName || 'cotizacion').replace(/[/\\:*?"<>|]/g, '').trim()
-      await saveFile(blob, q.quoteNumber
-        ? `${safeName} - ${q.quoteNumber}.pdf`
-        : `${safeName} - ${q.shortId}.pdf`)
+      await saveFile(blob, nombrePDF(q))
     } catch (err) {
       console.error('[handleDownload]', err)
     } finally {
@@ -158,14 +140,10 @@ export default function SellerQuotesScreen({ onBack }) {
                       <button
                         className="k-iconbtn k-iconbtn--ink"
                         onClick={() => mandar(q)}
-                        disabled={mandando === q.id}
                         aria-label="Mandar por WhatsApp"
                         title="Mandar por WhatsApp"
-                        style={{ opacity: mandando === q.id ? 0.6 : 1 }}
                       >
-                        {mandando === q.id
-                          ? <span className="k-spin" style={{ display: 'inline-flex' }}><Icon name="loader" size={20} /></span>
-                          : <Icon name="brand-whatsapp" size={20} />}
+                        <Icon name="brand-whatsapp" size={20} />
                       </button>
                       <button
                         className="k-iconbtn k-iconbtn--soft"
@@ -187,6 +165,13 @@ export default function SellerQuotesScreen({ onBack }) {
           ))
         )}
       </div>
+
+      {mandando && (
+        <Sheet title={`Mandar a ${mandando.q.prospectName}`} onClose={() => setMandando(null)}>
+          <MandarPDF onMandado={() => marcarEnviada(mandando.q)} archivo={mandando.archivo} telefono={mandando.q.telefono}
+            mensaje={mensajeWhatsApp(mandando.q, { deVendedor: true })} />
+        </Sheet>
+      )}
     </div>
   )
 }

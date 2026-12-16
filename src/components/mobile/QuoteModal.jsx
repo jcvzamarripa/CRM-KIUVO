@@ -6,7 +6,7 @@ import { getDiscount, getEffectivePrice } from '../../lib/productsStore'
 import { useProducts } from '../../hooks/useProducts'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
-import { telefono10 } from '../../lib/siguiente'
+import MandarPDF from '../shared/MandarPDF'
 import { resolverCliente } from '../../lib/clientes'
 import { esFallaDeRed, haySenal } from '../../lib/checkin'
 import { paradasGuardadas } from '../../hooks/useMiRuta'
@@ -42,11 +42,8 @@ function computeDiscount(product, qty) {
 }
 
 // ── SuccessView ───────────────────────────────────────────────────
-function SuccessView({ items, prospectId, prospectName, contactName, prospectEmail, prospectPhone, sellerName, pdfFile, pdfLink, venta, total, iva, onClose }) {
+function SuccessView({ items, prospectId, prospectName, contactName, prospectEmail, prospectPhone, sellerName, pdfFile, venta, total, iva, onClose }) {
   const savings = items.reduce((s, i) => s + (i.price - effectivePrice(i)) * i.qty, 0)
-  const [sharing, setSharing]   = useState(false)
-  const [shareMsg, setShareMsg] = useState('')
-  const [numero, setNumero]     = useState(telefono10(prospectPhone))
 
   // Email states
   const [emailStep, setEmailStep]   = useState('idle') // idle | input | sending | sent | error
@@ -61,48 +58,11 @@ function SuccessView({ items, prospectId, prospectName, contactName, prospectEma
     ...items.map(i => `• ${i.qty} × ${i.name}`),
     '',
     `*Total: ${fmt(total)}*${iva > 0 ? ' (IVA incluido)' : ''}`,
-    ...(pdfLink ? ['', `Aquí la puede ver: ${pdfLink}`] : []),
   ].join('\n')
-
-  // Directo al chat del cliente, con el PDF como enlace: sin guardar el
-  // contacto ni buscarlo en la lista.
-  function mandarAlNumero() {
-    const tel = telefono10(numero)
-    if (prospectId && tel !== telefono10(prospectPhone)) {
-      supabase?.from('prospects').update({ phone: tel }).eq('id', prospectId).then(() => {})
-    }
-    window.open(`https://wa.me/52${tel}?text=${encodeURIComponent(waMessage)}`, '_blank')
-  }
 
   const handleDownload = () => {
     if (!pdfFile) return
     saveFile(pdfFile.blob, pdfFilename)
-  }
-
-  const handleWhatsApp = async () => {
-    if (!pdfFile) return
-    setSharing(true)
-    setShareMsg('')
-
-    try {
-      if (navigator.share) {
-        // Sin await previo: iOS exige que share() ocurra pegado al toque
-        const file = new File([pdfFile.blob], pdfFilename, { type: 'application/pdf' })
-
-        if (navigator.canShare?.({ files: [file] })) {
-          await navigator.share({ files: [file], title: 'Cotización KIUVO CRM', text: waMessage })
-          setShareMsg('✓ Compartido correctamente')
-          setSharing(false)
-          return
-        }
-      }
-
-      window.open(`https://wa.me/?text=${encodeURIComponent(waMessage)}`, '_blank')
-      setShareMsg('Se abrió WhatsApp. Adjunta el PDF manualmente.')
-    } catch (err) {
-      if (err.name !== 'AbortError') setShareMsg('No se pudo compartir. Descarga el PDF y envíalo manualmente.')
-    }
-    setSharing(false)
   }
 
   const handleSendEmail = async () => {
@@ -147,7 +107,6 @@ function SuccessView({ items, prospectId, prospectName, contactName, prospectEma
     }
   }
 
-  const shareOk = shareMsg.startsWith('✓')
 
   return (
     <div style={{ padding: '4px 0 8px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
@@ -203,33 +162,11 @@ function SuccessView({ items, prospectId, prospectName, contactName, prospectEma
         </div>
       </Card>
 
-      {/* Share feedback */}
-      {shareMsg && (
-        <div style={{
-          width: '100%', padding: '12px 14px', borderRadius: 'var(--r-md)', fontSize: 14,
-          background: shareOk ? 'var(--success-bg)' : 'var(--warning-bg)',
-          color: shareOk ? 'var(--success-fg)' : 'var(--warning-fg)',
-        }}>
-          {shareMsg}
-        </div>
-      )}
-
       {/* Actions */}
       <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
 
-        <input className="k-input" type="tel" inputMode="tel" aria-label="WhatsApp del cliente" value={numero}
-          onChange={e => setNumero(e.target.value)} placeholder="WhatsApp del cliente (10 dígitos)" />
-        <Button variant="accent" size="lg" block icon="brand-whatsapp" disabled={!pdfLink || !telefono10(numero)} onClick={mandarAlNumero}>
-          Mandar por WhatsApp
-        </Button>
-        {!pdfLink && (
-          <div style={{ fontSize: 14, color: 'var(--fg-secondary)', textAlign: 'center' }}>
-            Ya quedó guardada. Cuando tengas señal, mándala con su PDF desde Más → Mis cotizaciones.
-          </div>
-        )}
-        <Button variant="primary" block icon="send" loading={sharing} disabled={!pdfFile} onClick={handleWhatsApp}>
-          {sharing ? 'Compartiendo…' : 'Compartir el PDF'}
-        </Button>
+        <MandarPDF archivo={pdfFile} telefono={prospectPhone} mensaje={waMessage}
+          onTelefono={tel => { if (prospectId) supabase?.from('prospects').update({ phone: tel }).eq('id', prospectId).then(() => {}) }} />
 
         {/* Email */}
         {emailStep === 'sent' ? (
@@ -344,7 +281,6 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
   const [submitting, setSubmitting]       = useState(false)
   const [serverError, setServerError]     = useState('')
   const [pdfFile, setPdfFile]             = useState(null)   // { blob, name }
-  const [pdfLink, setPdfLink]             = useState('')     // enlace que abre el cliente
   const [specialPriceEditing, setSpecialPriceEditing] = useState(null)
   const [specialPriceInput, setSpecialPriceInput]     = useState('')
   const [showSchoolPkg, setShowSchoolPkg]             = useState(false)
@@ -713,9 +649,6 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
       if (!uploadErr) {
         // Save path back to the quote row
         await supabase.from('quotes').update({ pdf_path: pdfPath }).eq('id', quote.id)
-        const { data: firmado } = await supabase.storage
-          .from('cotizaciones').createSignedUrl(pdfPath, 30 * 86400)
-        setPdfLink(firmado?.signedUrl || '')
       } else {
         console.warn('[QuoteModal] storage upload:', uploadErr.message)
       }
@@ -760,7 +693,6 @@ export default function QuoteModal({ onClose, onGenerated, venta = false, visitI
           venta={venta}
           total={total}
           iva={iva}
-          pdfLink={pdfLink}
           prospectId={prospectId}
           contactName={contactName}
           prospectName={prospectName}
