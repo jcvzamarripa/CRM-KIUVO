@@ -1,4 +1,5 @@
 import React, { useRef } from 'react'
+import { createPortal } from 'react-dom'
 import Icon from '../shared/Icon'
 
 const cx = (...parts) => parts.filter(Boolean).join(' ')
@@ -101,7 +102,12 @@ export function Sheet({ title, onClose, full, footer, children }) {
     hoja.current.style.transform = ''
   }
 
-  return (
+  // La hoja cuelga del marco de la app, no de la pantalla que se desliza: en
+  // iPhone, dentro de esa pantalla la barra de abajo le tapaba el botón de guardar.
+  const marco = document.getElementById('marco-vendedor')
+  const colgar = nodo => marco ? createPortal(nodo, marco) : nodo
+
+  return colgar(
     <>
       <div className="k-sheet__backdrop" onClick={onClose} />
       <div ref={hoja} className={cx('k-sheet', full && 'k-sheet--full')} role="dialog" aria-modal="true" aria-label={title}>

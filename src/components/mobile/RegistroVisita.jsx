@@ -28,6 +28,19 @@ const BOTON = { venta: 'Guardar y anotar la venta', cotizacion: 'Guardar y cotiz
 const comoLlegar = l => l.lat == null ? null
   : `https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lng}&travelmode=walking&dir_action=navigate`
 
+// Lo capturado en una puerta se queda aunque se cierre la hoja sin guardar
+// (un jalón de más, una llamada): al volver a abrirla sigue donde iba.
+const borradores = new Map()
+const DURA_MS = 3 * 60 * 60 * 1000
+const claveDe = l => l.id || l.business_id || l.prospect_id || l.nombre
+function borradorDe(lugar) {
+  if (lugar.visit_id || lugar.otra) return null
+  const b = borradores.get(claveDe(lugar))
+  if (b && Date.now() - b.hora0 < DURA_MS) return b
+  borradores.delete(claveDe(lugar))
+  return null
+}
+
 /**
  * Registro de visita + cotización o venta, en una sola secuencia.
  * `lugar` puede ser una parada de la ruta, un prospecto, un negocio del
@@ -72,25 +85,26 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   // Fijo al abrir: al guardar, la parada ya trae visita y no debe volverse
   // "corrección" con la hoja abierta.
   const [corrige] = useState(!!lugar.visit_id)
-  const [visitId] = useState(() => lugar.visit_id || crypto.randomUUID())
-  const [negocioId] = useState(() => crypto.randomUUID())
+  const [previo] = useState(() => borradorDe(lugar))
+  const [visitId] = useState(() => lugar.visit_id || previo?.visitId || crypto.randomUUID())
+  const [negocioId] = useState(() => previo?.negocioId || crypto.randomUUID())
 
   const [editando, setEditando] = useState(!corrige)
   const [gpsLeido, setGpsLeido] = useState({ status: 'loading' })
   const [photo,    setPhoto]    = useState(null)
-  const [outcome,  setOutcome]  = useState(lugar.outcome || null)
-  const [motivo,   setMotivo]   = useState(lugar.loss_reason || null)
-  const [fecha,    setFecha]    = useState('')
-  const [hora,     setHora]     = useState('')
-  const [contacto, setContacto] = useState(lugar.contacto || '')
-  const [telefono, setTelefono] = useState(lugar.telefono || '')
-  const [nota,     setNota]     = useState(lugar.notas || '')
+  const [outcome,  setOutcome]  = useState(previo?.outcome || lugar.outcome || null)
+  const [motivo,   setMotivo]   = useState(previo?.motivo || lugar.loss_reason || null)
+  const [fecha,    setFecha]    = useState(previo?.fecha || '')
+  const [hora,     setHora]     = useState(previo?.hora || '')
+  const [contacto, setContacto] = useState(previo?.contacto ?? (lugar.contacto || ''))
+  const [telefono, setTelefono] = useState(previo?.telefono ?? (lugar.telefono || ''))
+  const [nota,     setNota]     = useState(previo?.nota ?? (lugar.notas || ''))
   const [enviando, setEnviando] = useState(false)
   const [error,    setError]    = useState('')
   const [result,   setResult]   = useState(null)
-  const [abre,     setAbre]     = useState(null)
+  const [abre,     setAbre]     = useState(previo?.abre || null)
   const urlRef = useRef(null)
-  const llegadaRef = useRef(null)   // la primera foto marca la llegada: de ahí sale el tiempo de ruta
+  const llegadaRef = useRef(previo?.llegada || null)   // la primera foto marca la llegada: de ahí sale el tiempo de ruta
   const detalleRef = useRef(null)
   const lecturaRef = useRef(null)   // lectura del GPS en curso
   const posRef = useRef(null)       // la más reciente
@@ -104,6 +118,23 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   }
   useEffect(() => { if (!corrige) ubicar() }, [corrige])
   useEffect(() => () => { if (urlRef.current) URL.revokeObjectURL(urlRef.current) }, [])
+
+  // La foto del borrador vuelve a mostrarse
+  useEffect(() => {
+    if (!previo?.blob) return
+    urlRef.current = URL.createObjectURL(previo.blob)
+    setPhoto({ blob: previo.blob, url: urlRef.current })
+  }, [previo])
+  // Se guarda el avance a cada cambio; se borra al registrar
+  const guardadaRef = useRef(false)
+  useEffect(() => {
+    if (corrige || lugar.otra || guardadaRef.current) return
+    if (!photo && !outcome && !nota.trim()) return
+    borradores.set(claveDe(lugar), {
+      hora0: previo?.hora0 || Date.now(), visitId, negocioId, blob: photo?.blob || previo?.blob || null,
+      llegada: llegadaRef.current, outcome, motivo, fecha, hora, contacto, telefono, nota, abre,
+    })
+  }, [photo, outcome, motivo, fecha, hora, contacto, telefono, nota, abre])
 
   // Mientras afina la lectura propia sirve la que ya traía la pantalla anterior
   const gps = gpsLeido.status !== 'ok' && lugar.miPos
@@ -201,6 +232,8 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
           : d > NEAR_M + (aqui.accuracy || 0) ? 'far' : 'verified',
       }
     }
+    guardadaRef.current = true
+    borradores.delete(claveDe(lugar))
     onRegistrada?.(res.stop_id || lugar.id || null, {
       status: 'hecha', outcome, notas: payload.notes, loss_reason: payload.loss_reason,
       visit_id: res.visit_id || visitId,
