@@ -194,7 +194,7 @@ function MapaDeRuta({ paradas, onTocar, alto = '300px', miPos, destino }) {
 }
 
 // ─── Pantalla ─────────────────────────────────────────────────────────────────
-export default function RouteScreen() {
+export default function RouteScreen({ onExtra }) {
   const {
     rutas, ruta, rutaId, setRutaId, paradas,
     loading, error, reload, aplicarRegistro,
@@ -374,6 +374,13 @@ export default function RouteScreen() {
               style={{ display: 'flex' }}
             />
           </div>
+
+          {/* Un negocio que no venía en la ruta: se registra igual, con foto y todo */}
+          {onExtra && (
+            <div style={{ padding: '6px 14px 0' }}>
+              <Button block variant="accent" icon="plus" onClick={onExtra}>Negocio que no está en mi ruta</Button>
+            </div>
+          )}
 
           {/* Las paradas, en orden de caminata */}
           <div style={{ padding: '8px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>

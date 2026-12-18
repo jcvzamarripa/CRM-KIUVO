@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, Suspense, lazy } from 'react'
 import { Sheet, Button, Chip, Pill, Label } from '../ui'
 import { GpsTile, PhotoTile, ResultView } from './CheckInModal'
 import { useAuth } from '../../contexts/AuthContext'
-import { isSupabaseConfigured } from '../../lib/supabase'
+import { supabase, isSupabaseConfigured } from '../../lib/supabase'
 import { getPosition, distanceM, fmtDistance } from '../../lib/geo'
 import { pickPhoto, compressImage } from '../../lib/photo'
 import { sendVisita, queueVisita, esFallaDeRed, conLimite, haySenal } from '../../lib/checkin'
@@ -32,7 +32,7 @@ const comoLlegar = l => l.lat == null ? null
 // (un jalón de más, una llamada): al volver a abrirla sigue donde iba.
 const borradores = new Map()
 const DURA_MS = 3 * 60 * 60 * 1000
-const claveDe = l => l.id || l.business_id || l.prospect_id || l.nombre
+const claveDe = l => l.id || l.business_id || l.prospect_id || (l.nuevo ? 'nuevo' : l.nombre)
 function borradorDe(lugar) {
   if (lugar.visit_id || lugar.otra) return null
   const b = borradores.get(claveDe(lugar))
@@ -73,6 +73,8 @@ export default function RegistroVisita({ lugar: inicial, siguiente, onCerrar, on
       lugar={lugar} siguiente={siguiente}
       onCerrar={onCerrar} onRegistrada={onRegistrada} onSiguiente={onSiguiente}
       onCotizar={setCotiza}
+      onNombre={nombre => setLugar(l => ({ ...l, nombre }))}
+      onEsEste={n => setLugar(l => ({ ...n, id: n.stop_id || null, miPos: l.miPos }))}
       onOtraVisita={() => setLugar(l => ({
         ...l, otra: true, id: null, visit_id: null, outcome: null, notas: null, loss_reason: null,
       }))}
@@ -80,7 +82,7 @@ export default function RegistroVisita({ lugar: inicial, siguiente, onCerrar, on
   )
 }
 
-function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onCotizar, onOtraVisita }) {
+function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onCotizar, onOtraVisita, onNombre, onEsEste }) {
   const { user } = useAuth()
   // Fijo al abrir: al guardar, la parada ya trae visita y no debe volverse
   // "corrección" con la hoja abierta.
@@ -127,14 +129,30 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   }, [previo])
   // Se guarda el avance a cada cambio; se borra al registrar
   const guardadaRef = useRef(false)
+
+  // Negocio que no venía en la ruta: el nombre se escribe aquí mismo. Si ya
+  // está en el directorio se ofrece, para no darlo de alta dos veces.
+  const [parecidos, setParecidos] = useState([])
+  useEffect(() => { if (lugar.nuevo && previo?.nombre) onNombre(previo.nombre) }, [])
+  const nombreQ = lugar.nuevo ? lugar.nombre.trim() : ''
+  const lat = gpsLeido.lat, lng = gpsLeido.lng
+  useEffect(() => {
+    if (nombreQ.length < 3 || lat == null || !supabase) { setParecidos([]); return }
+    let vigente = true
+    const t = setTimeout(() => {
+      supabase.rpc('negocios_cerca', { p_lat: lat, p_lng: lng, p_texto: nombreQ })
+        .then(({ data }) => { if (vigente) setParecidos((data || []).slice(0, 3)) })
+    }, 400)
+    return () => { vigente = false; clearTimeout(t) }
+  }, [nombreQ, lat, lng])
   useEffect(() => {
     if (corrige || lugar.otra || guardadaRef.current) return
-    if (!photo && !outcome && !nota.trim()) return
+    if (!photo && !outcome && !nota.trim() && !(lugar.nuevo && lugar.nombre.trim())) return
     borradores.set(claveDe(lugar), {
-      hora0: previo?.hora0 || Date.now(), visitId, negocioId, blob: photo?.blob || previo?.blob || null,
+      hora0: previo?.hora0 || Date.now(), visitId, negocioId, nombre: lugar.nuevo ? lugar.nombre : null, blob: photo?.blob || previo?.blob || null,
       llegada: llegadaRef.current, outcome, motivo, fecha, hora, contacto, telefono, nota, abre,
     })
-  }, [photo, outcome, motivo, fecha, hora, contacto, telefono, nota, abre])
+  }, [photo, outcome, motivo, fecha, hora, contacto, telefono, nota, abre, lugar.nombre])
 
   // Mientras afina la lectura propia sirve la que ya traía la pantalla anterior
   const gps = gpsLeido.status !== 'ok' && lugar.miPos
@@ -174,6 +192,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   const abreCotizar = outcome === 'cotizacion' || outcome === 'venta'
 
   const falta = []
+  if (lugar.nuevo && lugar.nombre.trim().length < 2) falta.push('escribe el nombre')
   if (!corrige && !photo) falta.push('toma la foto')
   if (!outcome) falta.push('elige qué sigue')
   if (outcome === 'no_interesa' && !motivo) falta.push('indica el motivo')
@@ -192,7 +211,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
       stop_id:     lugar.id || null,
       prospect_id: lugar.prospect_id || null,
       business_id: lugar.business_id || null,
-      nombre:      lugar.nombre,
+      nombre:      (lugar.nombre || '').trim(),
       negocio_id:  negocioId,
       visit_id:    visitId,
       outcome,
@@ -278,7 +297,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   const mapa = comoLlegar(lugar)
 
   return (
-    <Sheet full title={lugar.orden ? `${lugar.orden}. ${lugar.nombre}` : lugar.nombre} onClose={onCerrar} footer={editando ? (
+    <Sheet full title={lugar.nuevo ? 'Negocio fuera de ruta' : lugar.orden ? `${lugar.orden}. ${lugar.nombre}` : lugar.nombre} onClose={onCerrar} footer={editando ? (
       <>
         {error && <div style={{ fontSize: 14, color: 'var(--coral-fg)', textAlign: 'center', marginBottom: 10 }}>{error}</div>}
         {falta.length > 0 && (
@@ -292,6 +311,35 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
       </>
     ) : null}>
 
+      {lugar.nuevo && (
+        <div style={{ marginBottom: 12 }}>
+          <input
+            className="k-input" autoFocus enterKeyHint="done" autoCapitalize="words"
+            placeholder="Nombre del negocio" value={lugar.nombre}
+            onChange={e => onNombre(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
+            style={{ fontSize: 18, fontWeight: 600 }}
+          />
+          {parecidos.length > 0 && (
+            <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 13, color: 'var(--fg-secondary)' }}>¿Es alguno de estos? Tócalo para no duplicarlo</div>
+              {parecidos.map(n => (
+                <button key={n.business_id} type="button" onClick={() => onEsEste(n)} className="k-card" style={{
+                  display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left', padding: '10px 12px', width: '100%',
+                }}>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span style={{ display: 'block', fontSize: 15, fontWeight: 600 }}>{n.nombre}</span>
+                    <span style={{ display: 'block', fontSize: 13, color: 'var(--fg-secondary)' }}>
+                      {[n.calle, n.numero].filter(Boolean).join(' ') || 'Sin dirección'}
+                    </span>
+                  </span>
+                  {n.distancia != null && <span style={{ fontSize: 13, fontWeight: 600, flexShrink: 0 }}>{fmtDistance(n.distancia)}</span>}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <div style={{ fontSize: 15, color: 'var(--fg-secondary)' }}>
         {[direccion, lugar.colonia].filter(Boolean).join(', ') || 'Se guarda con tu ubicación actual'}
       </div>

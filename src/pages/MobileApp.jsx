@@ -155,7 +155,7 @@ export default function MobileApp({ dark, onToggleDark }) {
   else if (screen === 'embudo')
     content = <Kanban jumpTo={kanbanJump} refreshKey={refreshKey} onCheckIn={p => setRegistro(lugarDeProspecto(p))} onOpenNotifications={() => setShowNotifications(true)} unreadCount={notifications.unreadCount} />
   else if (screen === 'ruta')
-    content = <Suspense fallback={null}><RouteScreen /></Suspense>
+    content = <Suspense fallback={null}><RouteScreen onExtra={() => setRegistro({ nombre: '', nuevo: true })} /></Suspense>
   else if (screen === 'mapa')
     content = <MapScreen />
   else if (screen === 'agenda')
@@ -213,7 +213,7 @@ export default function MobileApp({ dark, onToggleDark }) {
         />
       )}
       {registro && (
-        <RegistroVisita lugar={registro} onRegistrada={refrescar} onCerrar={() => { setRegistro(null); refrescar() }} />
+        <RegistroVisita lugar={registro} onRegistrada={refrescar} onCerrar={() => { setRegistro(null); refrescar(); window.dispatchEvent(new Event('kiuvo:sincronizado')) }} />
       )}
       {cotizar && (
         <Suspense fallback={null}>
