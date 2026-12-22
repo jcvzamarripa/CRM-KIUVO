@@ -10,7 +10,7 @@ const _now = new Date()
 const TODAY = `${_now.getFullYear()}-${String(_now.getMonth()+1).padStart(2,'0')}-${String(_now.getDate()).padStart(2,'0')}`
 const HOUR_H     = 64        // px per hour
 const DAY_START  = 8         // 8 AM
-const DAY_END    = 19        // 7 PM  (11 hours)
+const DAY_END    = 21        // 9 PM
 const HOURS      = Array.from({ length: DAY_END - DAY_START + 1 }, (_, i) => DAY_START + i)
 
 const ES_DAYS   = ['Dom','Lun','Mar','Mié','Jue','Vie','Sáb']
@@ -354,11 +354,6 @@ function DetailPanel({ ev, onClose, sellers = [] }) {
         <div style={{ height: 1, background: 'var(--border)', marginBottom: 16 }} />
 
         {/* Actions */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <Button block icon="brand-whatsapp">WhatsApp a {ev.contact.split(' ')[0]}</Button>
-          <Button variant="soft" block icon="phone">Llamar</Button>
-          <Button variant="soft" block icon="calendar-plus">Reagendar</Button>
-        </div>
       </div>
     </div>
   )
@@ -477,7 +472,7 @@ export default function AgendaView() {
   }, [view])
 
   const weekMon  = getWeekMon(weekOffset)
-  const weekDays = Array.from({ length: 5 }, (_, i) => addDays(weekMon, i))
+  const weekDays = Array.from({ length: 6 }, (_, i) => addDays(weekMon, i))
   const weekISOs = weekDays.map(fmtISO)
 
   // Fetch events for the visible week ± 2 weeks buffer
@@ -496,7 +491,7 @@ export default function AgendaView() {
   }))
 
   const monthLabel = (() => {
-    const m1 = weekDays[0], m2 = weekDays[4]
+    const m1 = weekDays[0], m2 = weekDays[5]
     if (m1.getMonth() === m2.getMonth())
       return `${ES_MONTHS[m1.getMonth()]} ${m1.getFullYear()}`
     return `${ES_MONTHS[m1.getMonth()].slice(0,3)} – ${ES_MONTHS[m2.getMonth()].slice(0,3)} ${m2.getFullYear()}`

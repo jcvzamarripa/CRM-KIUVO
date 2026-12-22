@@ -194,7 +194,7 @@ export default function ProductionOrdersView() {
       kind:    'success',
       screen:  'embudo',
       stage:   'cierre',
-    }).catch(() => {})
+    })
 
     await load()
   }
@@ -226,7 +226,7 @@ export default function ProductionOrdersView() {
       kind:    'danger',
       screen:  'embudo',
       stage:   'negociacion',
-    }).catch(() => {})
+    })
 
     await load()
   }

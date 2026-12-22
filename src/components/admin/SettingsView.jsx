@@ -145,28 +145,6 @@ export default function SettingsView({ dark, onToggleDark }) {
         </div>
       </Section>
 
-      {/* ── Meta semanal ── */}
-      <Section
-        title="Meta del equipo"
-        description="Objetivo de ventas semanal visible en el dashboard"
-      >
-        <SettingRow label="Meta semanal (MXN)" hint="Suma de cierres que el equipo debe alcanzar por semana">
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Input
-              type="number"
-              value={weeklyGoal}
-              onChange={e => setWeeklyGoal(e.target.value)}
-              placeholder="100000"
-            />
-            <Button size="sm" loading={goalSaving} onClick={handleSaveGoal}>
-              {goalSaving ? 'Guardando…' : 'Guardar'}
-            </Button>
-          </div>
-          {goalMsg === 'ok' && <div style={{ marginTop: 8 }}><Pill tone="success" icon="circle-check">Meta actualizada</Pill></div>}
-          {goalMsg === 'error' && <div style={{ marginTop: 8 }}><Pill tone="coral" icon="alert-circle">Error al guardar.</Pill></div>}
-        </SettingRow>
-      </Section>
-
       {/* ── Apariencia ── */}
       <Section title="Apariencia" description="Personaliza la interfaz del panel">
         <SettingRow label="Tema" hint="Claro u oscuro para el panel de administración">

@@ -23,8 +23,19 @@ export function useAdminProspects({ alcance } = {}) {
       return
     }
 
-    setLoading(true)
+    // PostgREST corta en 1000 filas: se pide por páginas
+    const paginas = async armar => {
+      const filas = []
+      for (let i = 0; i < 20000; i += 1000) {
+        const { data, error } = await armar().range(i, i + 999)
+        if (error) return { data: null, error }
+        filas.push(...(data || []))
+        if (!data || data.length < 1000) break
+      }
+      return { data: filas, error: null }
+    }
 
+    const armarProspectos = () => {
     let consulta = supabase
       .from('prospects')
       .select(`
@@ -39,12 +50,16 @@ export function useAdminProspects({ alcance } = {}) {
       .order('created_at', { ascending: false })
     if (alcance === 'nuevos')     consulta = consulta.is('archived_at', null)
     if (alcance === 'anteriores') consulta = consulta.not('archived_at', 'is', null)
+    return consulta
+    }
 
     const [{ data, error }, { data: visits }, { data: quotes }] = await Promise.all([
-      consulta,
-      supabase
+      paginas(armarProspectos),
+      paginas(() => supabase
         .from('visits')
-        .select('prospect_id, created_at'),
+        .select('prospect_id, created_at')
+        .not('prospect_id', 'is', null)
+        .order('created_at', { ascending: false })),
       // Última cotización por prospecto para mostrar valor si prospect.value = 0
       supabase
         .from('quotes')
@@ -76,6 +91,7 @@ export function useAdminProspects({ alcance } = {}) {
       if (!quoteValue[q.prospect_id]) quoteValue[q.prospect_id] = Number(q.total) || 0
     }
 
+    const inicioHoy = new Date(); inicioHoy.setHours(0, 0, 0, 0)
     const mapped = data.map(p => {
       const enteredAt = p.stage_entered_at ? new Date(p.stage_entered_at) : null
       const days = enteredAt
@@ -92,8 +108,15 @@ export function useAdminProspects({ alcance } = {}) {
         ? p.value
         : (quoteValue[p.id] || 0)
 
-      // Visitas: mínimo 1 si el prospecto ya fue registrado (implica contacto inicial)
-      const visitCount = Math.max(1, visitCounts[p.id] ?? 0)
+      const visitCount = visitCounts[p.id] ?? 0
+
+      // Salud: nadie la escribe en la base, se deduce del seguimiento
+      const abierto = !p.archived_at && !['cierre', 'repositorio'].includes(p.stage_id)
+      const diasSinContacto = Math.floor((Date.now() - new Date(lastContact)) / 86400000)
+      const health = !abierto ? 'green'
+        : (p.next_at && new Date(p.next_at) < inicioHoy) ? 'red'
+        : (!p.next_at && diasSinContacto > 7) ? 'amber'
+        : 'green'
 
       return {
         id:      p.id,
@@ -109,7 +132,7 @@ export function useAdminProspects({ alcance } = {}) {
         stage_id:p.stage_id || 'prospeccion',
         value,
         notes:   p.notes   || '',
-        health:  p.health  || 'green',
+        health,
         days,
         last:            fmtLast(lastContact),
         last_contact_at: lastContact,
@@ -129,7 +152,16 @@ export function useAdminProspects({ alcance } = {}) {
     setLoading(false)
   }, [alcance])
 
-  useEffect(() => { fetch() }, [fetch])
+  useEffect(() => { setLoading(true); fetch() }, [fetch])
+
+  // El panel se queda abierto todo el día: se refresca al volver a la pestaña y cada 2 min
+  useEffect(() => {
+    if (!isSupabaseConfigured) return
+    const t = setInterval(() => { if (!document.hidden) fetch() }, 120000)
+    const alVolver = () => { if (!document.hidden) fetch() }
+    document.addEventListener('visibilitychange', alVolver)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', alVolver) }
+  }, [fetch])
 
   return { prospects, loading, reload: fetch }
 }

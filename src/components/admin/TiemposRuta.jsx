@@ -60,8 +60,9 @@ export default function TiemposRuta({ tiempos, rutas, sellersById, dateStr, sell
   const mios = tiempos.filter(t => !sellerId || t.seller_id === sellerId)
   const delDia = mios.filter(t => localDateStr(new Date(t.inicio)) <= dateStr && localDateStr(new Date(t.fin)) >= dateStr)
   const completas = mios.filter(t => t.status === 'terminada').sort((a, b) => new Date(b.fin) - new Date(a.fin))
-  const iniciadas = new Set(tiempos.map(t => t.route_id))
-  const porEmpezar = rutas.filter(r => (!sellerId || r.seller_id === sellerId) && !r.reserva && !iniciadas.has(r.id))
+  // Rutas abiertas que ese día no tuvieron registros: empezadas otro día o sin empezar
+  const conRegistros = new Set(delDia.map(t => t.route_id))
+  const porEmpezar = rutas.filter(r => (!sellerId || r.seller_id === sellerId) && !r.reserva && !conRegistros.has(r.id))
   const lista = vista === 'dia' ? delDia : completas.slice(0, 20)
 
   // El promedio solo cuenta rutas normales completas: las de "Abren en la tarde" son de pocas puertas
@@ -139,12 +140,15 @@ export default function TiemposRuta({ tiempos, rutas, sellersById, dateStr, sell
       {lista.map(t => <Fila key={t.route_id} t={t} seller={sellersById[t.seller_id]} conDia={vista === 'completas'} onVer={onVer} />)}
       {vista === 'dia' && porEmpezar.map(r => (
         <div key={r.id} style={{ padding: '12px 0', borderTop: '1px solid var(--border)', fontSize: 14, color: 'var(--fg-secondary)' }}>
-          {sellersById[r.seller_id]?.name} · {r.titulo} · aún no empieza ({r.paradas} puertas)
+          <b style={{ color: 'var(--fg)' }}>{sellersById[r.seller_id]?.name} · {r.titulo}</b>
+          {Number(r.hechas) > 0
+            ? ` · lleva ${r.hechas} de ${r.paradas} puertas · sin registros ${dateStr === localDateStr() ? 'hoy' : 'este día'}`
+            : ` · aún no empieza (${r.paradas} puertas)`}
         </div>
       ))}
       {!lista.length && (vista === 'completas' || !porEmpezar.length) && (
         <div style={{ padding: '12px 0', borderTop: '1px solid var(--border)', fontSize: 14, color: 'var(--fg-secondary)' }}>
-          {vista === 'completas' ? 'Todavía no hay rutas completas en los últimos 30 días.' : 'Nadie tiene ruta este día.'}
+          {vista === 'completas' ? 'Todavía no hay rutas completas en los últimos 30 días.' : 'Nadie tiene ruta asignada este día. Asígnalas en Rutas y sectores.'}
         </div>
       )}
     </Card>

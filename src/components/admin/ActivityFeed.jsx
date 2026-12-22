@@ -22,10 +22,7 @@ export default function ActivityFeed() {
     <Card flush style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       <div style={{ padding: '20px 20px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <div className="k-h2">Actividad reciente</div>
-        <Pill tone="success">
-          <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--success)' }} />
-          En vivo
-        </Pill>
+        <Pill>Se actualiza cada minuto</Pill>
       </div>
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
         {loading ? (

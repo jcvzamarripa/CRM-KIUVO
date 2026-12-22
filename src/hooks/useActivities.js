@@ -28,6 +28,13 @@ const KIND_LABELS = {
   approved: 'cerró venta en',
 }
 
+// En el resumen, cada puerta dice en qué terminó
+const QUE_PASO = {
+  venta: 'vendió en', cotizacion: 'dejó cotización en', cita: 'agendó cita en',
+  volver: 'quedó de volver a', no_estaba: 'no encontró al encargado en',
+  no_interesa: 'tocó sin interés en', cerrado: 'encontró cerrado',
+}
+
 const OUTCOME_LABELS = {
   no_estaba: 'No estaba el encargado', volver: 'Pidió que regrese', cita: 'Agendó cita',
   cotizacion: 'Pidió cotización', venta: 'Venta cerrada', no_interesa: 'No le interesa', cerrado: 'Estaba cerrado',
@@ -45,7 +52,11 @@ function verificationText(v) {
   }[v.verification] || ''
 }
 
-export function useActivities({ limit = 50 } = {}) {
+/**
+ * Sin fechas trae lo más reciente (limit). Con from/to ('YYYY-MM-DD', hora local)
+ * trae TODO lo de ese rango, para que los conteos y el CSV sean completos.
+ */
+export function useActivities({ limit = 50, from = '', to = '' } = {}) {
   const [activities, setActivities] = useState([])
   const [loading,    setLoading]    = useState(true)
 
@@ -56,46 +67,72 @@ export function useActivities({ limit = 50 } = {}) {
       return
     }
 
-    setLoading(true)
+    const desde = from ? new Date(from + 'T00:00').toISOString() : null
+    const hasta = to ? new Date(new Date(to + 'T00:00').getTime() + 86400000).toISOString() : null
+    const porRango = !!(desde || hasta)
+    const tope = porRango ? 5000 : limit
+    const acotar = (q, col) => { if (desde) q = q.gte(col, desde); if (hasta) q = q.lt(col, hasta); return q }
+    // PostgREST entrega máximo 1000 filas por llamada
+    const paginas = async armar => {
+      const filas = []
+      for (let i = 0; filas.length < tope; i += 1000) {
+        const { data } = await armar().range(i, Math.min(i + 999, tope - 1))
+        filas.push(...(data || []))
+        if (!data || data.length < 1000) break
+      }
+      return { data: filas }
+    }
 
     // Consulta 1: visits — incluye kind para distinguir visita/llamada/whatsapp/email
-    const visitsPromise = supabase
+    const visitsPromise = paginas(() => acotar(supabase
       .from('visits')
       .select(`
         id, kind, notes, created_at, outcome, verification, distance_m,
         seller:profiles ( full_name, initials, avatar_color ),
         prospect:prospects ( name ),
         business:businesses ( name )
-      `)
-      .order('created_at', { ascending: false })
-      .limit(limit)
+      `), 'created_at')
+      .order('created_at', { ascending: false }))
 
     // Consulta 2: quotes enviadas/aprobadas recientes
-    const quotesPromise = supabase
+    const quotesPromise = acotar(supabase
       .from('quotes')
       .select(`
-        id, status, total, created_at,
+        id, status, total, created_at, approved_at,
         seller:profiles ( full_name, initials, avatar_color ),
         prospect:prospects ( name )
       `)
-      .in('status', ['sent', 'approved'])
+      .in('status', ['sent', 'approved']), 'created_at')
       .order('created_at', { ascending: false })
-      .limit(20)
+      .limit(porRango ? 1000 : 20)
+
+    // Una venta cuenta el día que se aprobó, no el día que se cotizó
+    const ventasPromise = acotar(supabase
+      .from('quotes')
+      .select(`
+        id, status, total, created_at, approved_at,
+        seller:profiles ( full_name, initials, avatar_color ),
+        prospect:prospects ( name )
+      `)
+      .eq('status', 'approved'), 'approved_at')
+      .order('approved_at', { ascending: false })
+      .limit(porRango ? 1000 : 20)
 
     // Consulta 3: activities (CRM events — puede estar vacía)
-    const activitiesPromise = supabase
+    const activitiesPromise = acotar(supabase
       .from('activities')
       .select(`
         id, kind, created_at,
         seller:profiles ( full_name, initials, avatar_color ),
         prospect:prospects ( name )
-      `)
+      `), 'created_at')
       .order('created_at', { ascending: false })
-      .limit(20)
+      .limit(porRango ? 1000 : 20)
 
-    const [visitsRes, quotesRes, activitiesRes] = await Promise.all([
+    const [visitsRes, quotesRes, ventasRes, activitiesRes] = await Promise.all([
       visitsPromise,
       quotesPromise,
+      ventasPromise,
       activitiesPromise,
     ])
 
@@ -107,7 +144,8 @@ export function useActivities({ limit = 50 } = {}) {
         id:          v.id + '-visit',
         kind:        v.kind || 'visit',
         who:         v.seller?.full_name  || 'Vendedor',
-        what:        KIND_LABELS.visit,
+        what:        (!v.kind || v.kind === 'visit') ? (QUE_PASO[v.outcome] || KIND_LABELS.visit) : (KIND_LABELS[v.kind] || KIND_LABELS.visit),
+        outcome:     v.outcome || '',
         target:      (v.prospect?.name || v.business?.name)    || '',
         prospect:    (v.prospect?.name || v.business?.name)    || '',
         time:        fmtTime(v.created_at),
@@ -123,7 +161,9 @@ export function useActivities({ limit = 50 } = {}) {
     }
 
     // Quotes → kind basado en status
-    for (const q of quotesRes.data || []) {
+    const cotizadas = (quotesRes.data || []).filter(q => q.status === 'sent')
+    const vendidas = (ventasRes.data || []).map(q => ({ ...q, created_at: q.approved_at || q.created_at }))
+    for (const q of [...cotizadas, ...vendidas]) {
       const kind = q.status === 'approved' ? 'win' : 'quote'
       const amount = q.total > 0
         ? `$${Number(q.total).toLocaleString('es-MX', { maximumFractionDigits: 2 })}`
@@ -170,23 +210,19 @@ export function useActivities({ limit = 50 } = {}) {
 
     // Ordenar por fecha descendente y limitar
     items.sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-    setActivities(items.slice(0, limit))
+    setActivities(items.slice(0, tope))
     setLoading(false)
-  }, [limit])
+  }, [limit, from, to])
 
   useEffect(() => { fetch() }, [fetch])
 
-  // Realtime: refrescar al insertar visitas o quotes
+  // Se vuelve a pedir cada minuto y al regresar a la pestaña
   useEffect(() => {
     if (!isSupabaseConfigured) return
-    const ch = supabase
-      .channel('activity-feed')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'visits' },   () => fetch())
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'quotes' },   () => fetch())
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'quotes' },   () => fetch())
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'activities'},() => fetch())
-      .subscribe()
-    return () => supabase.removeChannel(ch)
+    const t = setInterval(() => { if (!document.hidden) fetch() }, 60000)
+    const alVolver = () => { if (!document.hidden) fetch() }
+    document.addEventListener('visibilitychange', alVolver)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', alVolver) }
   }, [fetch])
 
   return { activities, loading, reload: fetch }

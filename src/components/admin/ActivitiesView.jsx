@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react'
 import { saveFile } from '../../lib/saveFile'
 import { useActivities } from '../../hooks/useActivities'
 import { useSellers } from '../../hooks/useSellers'
+import { localDateStr, addDays } from '../../lib/dates'
 import { Card, Button, Pill, Chip, Avatar, SearchInput, Empty } from '../ui'
 
 // ─── Configuración de tipos ───────────────────────────────────────────────────
@@ -43,7 +44,7 @@ function exportCSV(rows) {
     }),
   ]
   const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
-  saveFile(blob, `actividades_kiuvo_${new Date().toISOString().slice(0, 10)}.csv`)
+  saveFile(blob, `actividades_kiuvo_${localDateStr()}.csv`)
 }
 
 // ─── Kind badge ───────────────────────────────────────────────────────────────
@@ -151,14 +152,15 @@ function DateGroupRow({ dateLabel }) {
 const PAGE_SIZE = 30
 
 export default function ActivitiesView() {
-  const { activities, loading } = useActivities({ limit: 200 })
   const { sellers }             = useSellers()
 
   const [seller,      setSeller]      = useState('')
   const [kinds,       setKinds]       = useState([])
   const [prospect,    setProspect]    = useState('')
-  const [dateFrom,    setDateFrom]    = useState('')
-  const [dateTo,      setDateTo]      = useState('')
+  // Arranca en la semana: así los conteos y el CSV traen todo, no solo lo último
+  const [dateFrom,    setDateFrom]    = useState(() => localDateStr(addDays(-((new Date().getDay() + 6) % 7))))
+  const [dateTo,      setDateTo]      = useState(() => localDateStr())
+  const { activities, loading } = useActivities({ limit: 300, from: dateFrom, to: dateTo })
   const [showFilters, setShowFilters] = useState(true)
   const [page,        setPage]        = useState(1)
   const [exported,    setExported]    = useState(false)
@@ -178,9 +180,8 @@ export default function ActivitiesView() {
   const hasMore = visible.length < filtered.length
 
   const grouped = useMemo(() => {
-    const TODAY     = new Date().toISOString().slice(0, 10)
-    const yesterday = new Date(Date.now() - 86400000)
-    const YESTERDAY = yesterday.toISOString().slice(0, 10)
+    const TODAY     = localDateStr()
+    const YESTERDAY = localDateStr(addDays(-1))
     const groups = []
     let lastDate = null
     for (const row of visible) {
@@ -212,9 +213,8 @@ export default function ActivitiesView() {
   }
 
   const presets = (() => {
-    const todayISO  = new Date().toISOString().slice(0, 10)
-    const monday    = new Date(); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7))
-    const mondayISO = monday.toISOString().slice(0, 10)
+    const todayISO  = localDateStr()
+    const mondayISO = localDateStr(addDays(-((new Date().getDay() + 6) % 7)))
     const month1ISO = todayISO.slice(0, 8) + '01'
     return [
       { label: 'Hoy',         from: todayISO,  to: todayISO  },

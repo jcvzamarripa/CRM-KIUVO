@@ -10,7 +10,7 @@ import { useSellers } from '../../hooks/useSellers'
 
 // ─── Utils ────────────────────────────────────────────────────────────────────
 const fmt       = n => '$' + (n || 0).toLocaleString('es-MX')
-const HEALTH_LABEL = { green: 'Al día', amber: 'En riesgo', red: 'Urgente', black: 'Perdido' }
+const HEALTH_LABEL = { green: 'Al día', amber: 'Sin seguimiento', red: 'Seguimiento vencido', black: 'Perdido' }
 
 const HEALTH_TONE = { green: 'success', amber: 'warning', red: 'coral', black: undefined }
 
@@ -499,12 +499,12 @@ export default function AdminPipelineView() {
 
   const sellerByInit = init => sellerList.find(s => s.init === init)
   const sellers    = [...new Set(prospects.map(p => p.owner))]
-  const atRisk     = prospects.filter(p => p.health !== 'green').length
 
   const filtered = prospects.filter(p => {
     const okSeller = sellerFilter === 'all' || p.owner === sellerFilter
     return okSeller
   })
+  const atRisk     = filtered.filter(p => p.health !== 'green').length
 
   async function handleMove(prospectId, newStageId) {
     if (selected?.id === prospectId) setSelected(prev => ({ ...prev, stage: newStageId }))

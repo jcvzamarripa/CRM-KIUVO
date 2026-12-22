@@ -33,6 +33,17 @@ const VERDICT = {
 const isVisit   = v => v.kind === 'visit'
 const isFlagged = v => isVisit(v) && (VERDICT[v.verification]?.flagged ?? true)
 const isLate    = v => v.synced_at && (new Date(v.synced_at) - new Date(v.created_at)) / 60000 > LATE_SYNC_MIN
+const DIAS_SEM = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb']
+const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+/** "ayer 5:10 p.m." o "vie 18 dic" */
+function ultimaVez(iso) {
+  if (!iso) return 'nunca ha registrado'
+  const d = new Date(iso)
+  const dia = localDateStr(d)
+  if (dia === localDateStr()) return `hoy ${fmtTime(iso)}`
+  if (dia === localDateStr(addDays(-1))) return `ayer ${fmtTime(iso)}`
+  return `${DIAS_SEM[d.getDay()]} ${d.getDate()} ${MESES[d.getMonth()]}`
+}
 const fmtTime   = iso => new Date(iso).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })
 
 function dayBounds(dateStr) {
@@ -62,8 +73,10 @@ function useFieldDay(dateStr) {
         .lte('due_date', dateStr)
         .or(`done_at.is.null,done_at.gte.${from}`)
         .order('due_date', { ascending: true }),
-      supabase.from('v_rutas').select('id, seller_id, titulo, sector_code, turno, paradas, hechas, reserva')
-        .eq('fecha', dateStr).neq('status', 'cancelada').not('seller_id', 'is', null),
+      // Una ruta se camina en varios días: cuenta mientras siga abierta, no solo el día de su fecha
+      supabase.from('v_rutas').select('id, seller_id, titulo, fecha, status, sector_code, turno, paradas, hechas, reserva')
+        .lte('fecha', dateStr).neq('status', 'cancelada').not('seller_id', 'is', null)
+        .or(`fecha.eq.${dateStr},status.in.(pendiente,en_curso)`),
       supabase.from('v_kpis_ruta').select('*')
         .gte('fin', localDateStr(addDays(-30, new Date(from)))),
     ])
@@ -93,7 +106,15 @@ function useFieldDay(dateStr) {
     const newBy = countBy(prospectsRes.data, 'owner_id')
     const quotesBy = countBy(quotesRes.data, 'seller_id')
     const tasks = tasksRes.data || []
-    const rutas = rutasRes.data || []
+    const esHoy = dateStr === localDateStr()
+    const tocadas = new Set((tiemposRes.data || [])
+      .filter(t => localDateStr(new Date(t.inicio)) <= dateStr && localDateStr(new Date(t.fin)) >= dateStr).map(t => t.route_id))
+    // En un día pasado solo valen las de esa fecha o las que se caminaron ese día
+    const rutas = (rutasRes.data || []).filter(r => esHoy || r.fecha === dateStr || tocadas.has(r.id))
+    const sellerIds = (profilesRes.data || []).filter(p => p.role !== 'admin').map(p => p.id)
+    const ultimos = Object.fromEntries(await Promise.all(sellerIds.map(id =>
+      supabase.from('visits').select('created_at').eq('seller_id', id).eq('kind', 'visit').lt('created_at', to)
+        .order('created_at', { ascending: false }).limit(1).then(({ data }) => [id, data?.[0]?.created_at || null]))))
 
     const sellers = (profilesRes.data || []).filter(p => p.role !== 'admin').map(p => {
       const mine = visits.filter(v => v.seller_id === p.id)
@@ -103,8 +124,8 @@ function useFieldDay(dateStr) {
       return {
         id: p.id, name: p.full_name, initials: p.initials, color: p.avatar_color || '#185FA5',
         enCampo: p.en_campo !== false,
-        // La meta del día son las puertas de su ruta
-        goalVisits: misRutas.filter(r => !r.reserva).reduce((n, r) => n + Number(r.paradas), 0) || goals[p.id]?.goal_visitas || DEFAULT_DAILY.visitas,
+            goalVisits: goals[p.id]?.goal_visitas || DEFAULT_DAILY.visitas,
+        ultima:     ultimos[p.id],
         goalNew:    goals[p.id]?.goal_prospectos || DEFAULT_DAILY.prospectos,
         visits:     field.length,
         verified:   field.filter(v => !isFlagged(v)).length,
@@ -137,8 +158,10 @@ function useFieldDay(dateStr) {
     setState(s => ({ ...s, loading: true }))
     load()
     if (dateStr !== localDateStr()) return
-    const t = setInterval(load, REFRESH_MS)
-    return () => clearInterval(t)
+    const t = setInterval(() => { if (!document.hidden) load() }, REFRESH_MS)
+    const alVolver = () => { if (!document.hidden) load() }
+    document.addEventListener('visibilitychange', alVolver)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', alVolver) }
   }, [load, dateStr])
 
   return { ...state, reload: load }
@@ -236,7 +259,7 @@ function Tile({ value, label, tone, sub }) {
 function SellerRow({ s, selected, onSelect }) {
   const idle = s.visits === 0
   return (
-    <button onClick={onSelect} className="k-card" aria-pressed={selected} style={{
+    <button onClick={onSelect} className="k-card" aria-pressed={selected} title="Ver solo su recorrido" style={{
       width: '100%', textAlign: 'left', padding: 14,
       background: selected ? 'var(--ink)' : 'var(--surface)',
       color: selected ? 'var(--on-ink)' : 'var(--fg)',
@@ -246,7 +269,7 @@ function SellerRow({ s, selected, onSelect }) {
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 16, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.name}</div>
           <div style={{ fontSize: 13, opacity: 0.7, marginTop: 1 }}>
-            {idle ? 'Sin check-in' : `${fmtTime(s.first)} – ${fmtTime(s.last)}`}
+            {idle ? `Sin registros este día · último: ${ultimaVez(s.ultima)}` : `${fmtTime(s.first)} – ${fmtTime(s.last)}`}
           </div>
         </div>
         <div style={{ textAlign: 'right' }}>
@@ -260,8 +283,8 @@ function SellerRow({ s, selected, onSelect }) {
           track={selected ? 'rgba(255,255,255,0.16)' : 'var(--bg-tertiary)'} />
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {s.rutas.map(r => <Pill key={r.titulo} tone={selected ? 'on-ink' : 'sky'} icon="navigation">{r.reserva ? r.titulo : r.sector_code} · {r.hechas}/{r.paradas}</Pill>)}
-        {idle && <Pill tone="warning">Sin actividad</Pill>}
+        {s.rutas.map(r => <Pill key={r.titulo} tone={selected ? 'on-ink' : 'sky'} icon="navigation">{r.titulo} · {r.hechas}/{r.paradas}</Pill>)}
+        {!s.rutas.some(r => !r.reserva) && <Pill tone="coral" icon="alert-triangle">Sin ruta asignada</Pill>}
         {s.ventas > 0 && <Pill tone="accent" icon="star">{s.ventas} venta{s.ventas > 1 ? 's' : ''}</Pill>}
         {s.citas > 0 && <Pill tone={selected ? 'on-ink' : undefined}>{s.citas} cita{s.citas > 1 ? 's' : ''}</Pill>}
         {s.flagged > 0 && <Pill tone="coral" icon="alert-triangle">{s.flagged} con alerta</Pill>}
@@ -434,9 +457,9 @@ export default function SupervisionView() {
 
       {/* Resumen */}
       <div className="sv-tiles">
-        <Tile tone="ink" value={loading ? '–' : `${active}/${enTurno.length}`} label="Vendedores en campo"
-          sub={idle.length ? `Sin check-in: ${idle.map(s => s.name.split(' ')[0]).join(', ')}` : 'Todos con actividad'} />
-        <Tile value={loading ? '–' : total} label="Visitas" sub={`Meta del equipo: ${goal}`} />
+        <Tile tone="ink" value={loading ? '–' : `${active}/${enTurno.length}`} label={isToday ? 'Ya registraron hoy' : 'Registraron ese día'}
+          sub={idle.length ? `Sin registros: ${idle.map(s => s.name.split(' ')[0]).join(', ')}` : 'Todos con actividad'} />
+        <Tile value={loading ? '–' : total} label="Puertas tocadas" sub={`Meta del equipo: ${goal}`} />
         <Tile tone="accent" value={loading ? '–' : (total ? `${Math.round((verified / total) * 100)}%` : '—')} label="Verificadas" sub={`${verified} de ${total}`} />
         <Tile tone={flagged ? 'lilac' : undefined} value={loading ? '–' : flagged} label="Con alerta" sub="Lejos, sin ubicación o sin foto" />
       </div>

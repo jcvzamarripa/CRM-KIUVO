@@ -183,7 +183,7 @@ function MetasTab({ sellers = [] }) {
     const rows = sellers.map(s => ({
       seller_id:       s.id,
       period,
-      goal_ventas:     metas[s.init]?.ventas     ?? 80000,
+      goal_ventas:     metas[s.init]?.ventas     ?? 100000,
       goal_prospectos: metas[s.init]?.prospectos ?? 20,
       goal_visitas:    metas[s.init]?.visitas    ?? 25,
       updated_at:      new Date().toISOString(),
@@ -232,7 +232,7 @@ function MetasTab({ sellers = [] }) {
     setEditingTeam(false)
   }
 
-  const getMeta = init => metas[init] || { ventas: 80000, prospectos: 260, visitas: 1040 }
+  const getMeta = init => metas[init] || { ventas: 100000, prospectos: 260, visitas: 1040 }
 
   const sorted = [...sellers].sort((a, b) => {
     const pa = pct(getActual(a.id).ventas, getMeta(a.init).ventas)
@@ -386,7 +386,7 @@ function MetasTab({ sellers = [] }) {
 
       <div className="k-dim" style={{ marginTop: 12, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
         <Icon name="pencil" size={14} />
-        Haz clic en cualquier valor de meta para editarlo. La meta de "Día" es la que ven los vendedores en su pantalla de inicio.
+        Haz clic en cualquier valor de meta para editarlo. En su celular el vendedor ve la meta de ventas del mes y las puertas de su ruta.
       </div>
     </div>
   )

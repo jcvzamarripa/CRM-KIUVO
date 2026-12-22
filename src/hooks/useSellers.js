@@ -100,8 +100,8 @@ export function useSellers() {
     function fmtLastSeen(iso) {
       if (!iso) return '—'
       const d    = new Date(iso)
-      const now  = new Date()
-      const diff = Math.floor((now - d) / 86400000)
+      const dia  = x => new Date(x.getFullYear(), x.getMonth(), x.getDate())
+      const diff = Math.round((dia(new Date()) - dia(d)) / 86400000)
       if (diff === 0) return 'Hoy'
       if (diff === 1) return 'Ayer'
       if (diff < 7)  return `Hace ${diff} días`
@@ -109,7 +109,7 @@ export function useSellers() {
     }
 
     const mapped = sellerProfiles.map((p, i) => {
-      const goal    = p.goal_amount || 150000
+      const goal    = p.goal_amount || 100000
       const current = currentMap[p.id] || 0
       return {
         id:         p.id,

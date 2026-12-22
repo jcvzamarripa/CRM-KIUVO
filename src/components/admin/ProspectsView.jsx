@@ -4,12 +4,13 @@ import { Button, IconButton, Card, Pill, Chip, Segmented, SearchInput, Avatar, E
 import { useStages } from '../../contexts/StagesContext'
 import { useAdminProspects } from '../../hooks/useAdminProspects'
 import { useSellers } from '../../hooks/useSellers'
+import { localDateStr } from '../../lib/dates'
 import { rules, collectErrors } from '../../lib/validation'
 import { supabase } from '../../lib/supabase'
 import { saveFile } from '../../lib/saveFile'
 
 const HEALTH_TONE  = { green: 'success', amber: 'warning', red: 'coral', black: undefined }
-const HEALTH_LABEL = { green: 'Al día', amber: 'En riesgo', red: 'Urgente', black: 'Perdido' }
+const HEALTH_LABEL = { green: 'Al día', amber: 'Sin seguimiento', red: 'Seguimiento vencido', black: 'Perdido' }
 const fmt = n => '$' + n.toLocaleString('es-MX')
 
 const LAYOUT_CSS = `
@@ -652,7 +653,7 @@ export default function ProspectsView() {
     const csv = '﻿' + [headers.join(','), ...rows].join('\n')
     saveFile(
       new Blob([csv], { type: 'text/csv;charset=utf-8;' }),
-      `prospectos_kiuvo_${new Date().toISOString().slice(0, 10)}.csv`
+      `prospectos_kiuvo_${localDateStr()}.csv`
     )
     setExportFlash(true); setTimeout(() => setExportFlash(false), 2200)
   }
@@ -711,9 +712,6 @@ export default function ProspectsView() {
           <Segmented surface value={alcance} onChange={setAlcance}
             options={[{ id: 'nuevos', label: 'Esfuerzo actual' }, { id: 'anteriores', label: 'Anteriores' }]} />
           {/* Acciones primarias — siempre visibles */}
-          <Button size="sm" icon="plus" onClick={() => { setShowNew(true); setSelected(null) }}>
-            Nuevo prospecto
-          </Button>
 
           <Button
             size="sm"

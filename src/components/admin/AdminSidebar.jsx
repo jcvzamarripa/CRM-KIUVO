@@ -5,13 +5,13 @@ import { useAuth } from '../../contexts/AuthContext'
 
 const NAV_GROUPS = [
   { label: null, items: [
-    { id: 'dashboard',  label: 'Dashboard',    icon: 'layout-dashboard' },
+    { id: 'dashboard',  label: 'Resumen',      icon: 'layout-dashboard' },
   ] },
   { label: 'Campo', items: [
     { id: 'field',      label: 'Supervisión',  icon: 'map-pin-check' },
-    { id: 'territory',  label: 'Territorio',   icon: 'map-2' },
-    { id: 'map',        label: 'Mapa',         icon: 'map-2' },
-    { id: 'activities', label: 'Actividades',  icon: 'history' },
+    { id: 'territory',  label: 'Rutas y sectores', icon: 'navigation' },
+    { id: 'map',        label: 'Mapa de prospectos', icon: 'map-2' },
+    { id: 'activities', label: 'Historial',    icon: 'history' },
     { id: 'agenda',     label: 'Agenda',       icon: 'calendar' },
   ] },
   { label: 'Ventas', items: [

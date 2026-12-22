@@ -15,9 +15,9 @@ export function useTerritory() {
   const [loading,  setLoading]  = useState(true)
   const [error,    setError]    = useState(null)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (callado) => {
     if (!isSupabaseConfigured) { setLoading(false); return }
-    setLoading(true)
+    if (callado !== true) setLoading(true)
     setError(null)
 
     const [zRes, sRes, aRes] = await Promise.all([
@@ -46,6 +46,15 @@ export function useTerritory() {
   }, [])
 
   useEffect(() => { load() }, [load])
+
+  // El avance de los sectores se pone al día solo, sin parpadear
+  useEffect(() => {
+    if (!isSupabaseConfigured) return
+    const t = setInterval(() => { if (!document.hidden) load(true) }, 120000)
+    const alVolver = () => { if (!document.hidden) load(true) }
+    document.addEventListener('visibilitychange', alVolver)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', alVolver) }
+  }, [load])
 
   /** Los negocios de un sector, con nombre, dirección y teléfono. */
   const cargarNegocios = useCallback(async sectorId => {

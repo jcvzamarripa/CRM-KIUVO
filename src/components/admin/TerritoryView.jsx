@@ -15,7 +15,7 @@ const ESTADO = {
   en_curso: { label: 'En curso',    color: '#EF9F27', tone: 'warning', icon: 'navigation' },
   nuevo:    { label: 'Sin empezar', color: '#9A9A94' },
 }
-const diasDe = objetivo => Math.max(1, Math.round(objetivo / CONTACTOS_DIA))
+const diasDe = objetivo => Math.max(0, Math.ceil(objetivo / CONTACTOS_DIA))
 const SIN_ASIGNAR   = '#9A9890'   // gris para lo que nadie trae
 
 // El DENUE no trae horarios, así que el turno se deduce del giro y el
@@ -441,8 +441,9 @@ export default function TerritoryView() {
                 <Pill tone="sky">{(ruta.metros / 1000).toFixed(1)} km a pie · {ruta.calles} calles</Pill>
               </>
             ) : (
-              <Pill tone={diasDe(sector.objetivo) > 7 ? 'coral' : undefined}>
-                {diasDe(sector.objetivo - sector.visitados)} rutas de unas {CONTACTOS_DIA} puertas
+              <Pill tone={diasDe(sector.objetivo - sector.visitados) > 7 ? 'coral' : undefined}>
+                {diasDe(sector.objetivo - sector.visitados) === 0 ? 'Ya no quedan puertas'
+                  : `Faltan ${diasDe(sector.objetivo - sector.visitados)} ruta${diasDe(sector.objetivo - sector.visitados) === 1 ? '' : 's'} de unas ${CONTACTOS_DIA} puertas`}
               </Pill>
             )}
             <div style={{ flex: 1 }} />
@@ -553,7 +554,7 @@ export default function TerritoryView() {
                   ))}
                 </>
               ) : (
-                <span>Clic en una zona para ver sus 22 sectores · el orden Z1 a Z8 va de más a menos negocios por km²</span>
+                <span>Clic en una zona para ver sus sectores · el orden Z1 a Z8 va de más a menos negocios por km²</span>
               )}
             </div>
           )}
@@ -571,7 +572,7 @@ export default function TerritoryView() {
                     ? `${ruta.paradas} puertas · ${(ruta.metros / 1000).toFixed(1)} km a pie`
                     : `${num(sector.objetivo)} negocios · ${num(sector.con_tel)} con teléfono`)
                 : zona
-                  ? `${sectoresVisibles.length} de ${zona.sectores} · una semana de un vendedor cada uno`
+                  ? `${sectoresVisibles.length} de ${zona.sectores} sectores`
                   : `${enCampo.length} vendedores en campo · ${enCampo.length * CONTACTOS_DIA} puertas al día`}
             </div>
             {sector && !ruta && (
@@ -650,6 +651,9 @@ export default function TerritoryView() {
                             <b style={{ fontSize: 14 }}>{r.titulo}</b>
                             {t && <Pill tone={t.tone}>{t.label}</Pill>}
                             <Pill>{r.paradas} puertas</Pill>
+                            {v && r.fecha < localDateStr() && Number(r.hechas) < Number(r.paradas) && r.status !== 'terminada' && (
+                              <Pill tone="coral" icon="clock">Atrasada · era del {relativeDay(r.fecha).toLowerCase()}</Pill>
+                            )}
                           </span>
                           <span style={{ display: 'block', fontSize: 12.5, color: 'var(--fg-secondary)', marginTop: 4 }}>
                             {v ? `${v.name} · ${relativeDay(r.fecha).toLowerCase()}` : 'Sin vendedor'}

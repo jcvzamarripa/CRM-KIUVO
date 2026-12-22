@@ -7,7 +7,7 @@ import { STAGE_BY_ID } from '../../constants/stages'
 // ─── Constants ────────────────────────────────────────────────────────────────
 // Hex values — CSS vars don't resolve inside Leaflet's SVG renderer
 const HEALTH_HEX   = { green: '#1D9E75', amber: '#EF9F27', red: '#D85A30', black: '#888780' }
-const HEALTH_LABEL = { green: 'Al día',  amber: 'En riesgo', red: 'Urgente' }
+const HEALTH_LABEL = { green: 'Al día',  amber: 'Sin seguimiento', red: 'Seguimiento vencido' }
 
 const fmt = n => '$' + (n || 0).toLocaleString('es-MX')
 
@@ -38,6 +38,7 @@ function MapCanvas({ prospects, colorBy, selected, setSelected, setHovered, sell
   const mapRef       = useRef(null)
   const LfRef        = useRef(null)
   const markersRef   = useRef([])
+  const encuadreRef  = useRef('')
   const [mapReady, setMapReady] = useState(false)
 
   // Init Leaflet once on mount
@@ -103,7 +104,7 @@ function MapCanvas({ prospects, colorBy, selected, setSelected, setHovered, sell
       circle.bindPopup(`
         <div style="font-family:Inter,system-ui,sans-serif;min-width:200px;padding:2px 0;color:#0E0E0E">
           <div style="font-weight:700;font-size:15px;margin-bottom:3px">${esc(p.name)}</div>
-          <div style="font-size:12px;color:#4A4A47;margin-bottom:10px">${esc(p.contact)} · ${esc(p.city)}</div>
+          <div style="font-size:12px;color:#4A4A47;margin-bottom:10px">${esc([p.contact, p.address].filter(Boolean).join(' · '))}</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
             <span style="font-size:12px;font-weight:600;color:${stage?.color};background:${stage?.color}22;padding:3px 10px;border-radius:99px">${esc(stage?.label)}</span>
             <span style="font-size:12px;font-weight:600;color:${HEALTH_HEX[p.health]};background:${HEALTH_HEX[p.health]}22;padding:3px 10px;border-radius:99px">${HEALTH_LABEL[p.health]}</span>
@@ -120,9 +121,13 @@ function MapCanvas({ prospects, colorBy, selected, setSelected, setHovered, sell
       markersRef.current.push(circle)
     })
 
-    // Fit all pins in view
-    const bounds = Lf.latLngBounds(prospects.map(p => [p.lat, p.lng]))
-    if (bounds.isValid()) map.fitBounds(bounds, { padding: [60, 60], maxZoom: 13 })
+    // Encuadra solo cuando cambia la lista, no al tocar un punto
+    const firma = prospects.map(p => p.id).join()
+    if (firma !== encuadreRef.current) {
+      encuadreRef.current = firma
+      const bounds = Lf.latLngBounds(prospects.map(p => [p.lat, p.lng]))
+      if (bounds.isValid()) map.fitBounds(bounds, { padding: [60, 60], maxZoom: 15 })
+    }
 
   }, [mapReady, prospects, colorBy, selected])
 
@@ -165,7 +170,7 @@ function SidebarList({ prospects, selected, setSelected, setHovered, sellerColor
               <span style={{ width: 10, height: 10, borderRadius: '50%', flexShrink: 0, background: HEALTH_HEX[p.health] }} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
-                <div style={{ fontSize: 12, opacity: 0.7, marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.city} · {stage?.label}</div>
+                <div style={{ fontSize: 12, opacity: 0.7, marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{stage?.label}{p.address ? ` · ${p.address}` : ''}</div>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
                 <span className="k-num" style={{ fontSize: 15 }}>{fmt(p.value)}</span>
@@ -177,9 +182,9 @@ function SidebarList({ prospects, selected, setSelected, setHovered, sellerColor
       </div>
 
       <div style={{ borderTop: '1px solid var(--border)', padding: '14px 16px' }}>
-        <div className="k-label" style={{ marginBottom: 8 }}>Por ciudad</div>
+        <div className="k-label" style={{ marginBottom: 8 }}>Por vendedor</div>
         {Object.entries(
-          prospects.reduce((acc, p) => { acc[p.city] = (acc[p.city] || 0) + 1; return acc }, {})
+          prospects.reduce((acc, p) => { acc[p.owner_name] = (acc[p.owner_name] || 0) + 1; return acc }, {})
         ).sort((a, b) => b[1] - a[1]).map(([city, count]) => (
           <div key={city} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
             <div className="k-muted" style={{ fontSize: 13, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{city}</div>
@@ -215,8 +220,8 @@ export default function MapView() {
     if (p.lat == null || p.lng == null) return false          // sin coordenadas → no se plotea
     if (sellerFilter !== 'Todos' && p.owner !== sellerFilter) return false
     if (healthFilter === 'Al día'    && p.health !== 'green') return false
-    if (healthFilter === 'En riesgo' && p.health !== 'amber') return false
-    if (healthFilter === 'Urgente'   && p.health !== 'red')   return false
+    if (healthFilter === 'Sin seguimiento' && p.health !== 'amber') return false
+    if (healthFilter === 'Vencido' && p.health !== 'red')   return false
     return true
   })
 
@@ -255,7 +260,7 @@ export default function MapView() {
           surface
           value={healthFilter}
           onChange={setHealthFilter}
-          options={['Todos', 'Al día', 'En riesgo', 'Urgente'].map(f => ({ id: f, label: f }))}
+          options={['Todos', 'Al día', 'Sin seguimiento', 'Vencido'].map(f => ({ id: f, label: f }))}
         />
 
         {/* Seller filter */}
