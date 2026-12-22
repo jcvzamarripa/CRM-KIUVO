@@ -205,12 +205,20 @@ export default function ProductionOrdersView() {
       .from('production_orders')
       .update({
         status:           'rejected',
-        rejected_at:      new Date().toISOString(),
         rejection_reason: reason || null,
       })
       .eq('id', order.id)
 
-    // 2. Regresar prospecto a Negociación
+    // 2. La venta se deshace: su cotización vuelve a "sin respuesta" y deja de
+    //    contar en metas y reportes hasta que se corrija y se apruebe de nuevo
+    if (order.prospect_id) {
+      const { data: venta } = await supabase.from('quotes').select('id')
+        .eq('prospect_id', order.prospect_id).eq('seller_id', order.seller_id).eq('status', 'approved')
+        .order('approved_at', { ascending: false }).limit(1)
+      if (venta?.[0]) await supabase.from('quotes').update({ status: 'sent' }).eq('id', venta[0].id)
+    }
+
+    // 3. Regresar prospecto a Negociación
     if (order.prospect_id) {
       await supabase
         .from('prospects')
@@ -218,11 +226,11 @@ export default function ProductionOrdersView() {
         .eq('id', order.prospect_id)
     }
 
-    // 3. Notificar al vendedor
+    // 4. Notificar al vendedor
     await supabase.from('notifications').insert({
       user_id: order.seller_id,
       title:   'Orden de producción rechazada',
-      body:    `La orden de ${order.prospect_name} fue rechazada${reason ? `: "${reason}"` : ''}. El prospecto regresó a Negociación.`,
+      body:    `La orden de ${order.prospect_name} fue rechazada${reason ? `: "${reason}"` : ''}. La venta quedó en pausa hasta corregirla.`,
       kind:    'danger',
       screen:  'embudo',
       stage:   'negociacion',

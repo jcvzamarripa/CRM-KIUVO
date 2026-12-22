@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react'
+import React, { useState, useRef, useEffect, useMemo } from 'react'
 import Icon from '../shared/Icon'
 import { Button, IconButton, Card, Pill, Chip, Label, Segmented, Field, Avatar, Empty } from '../ui'
 import { useSellers } from '../../hooks/useSellers'
@@ -8,6 +8,7 @@ import { supabase } from '../../lib/supabase'
 import { useQuoteHistory } from '../../hooks/useQuoteHistory'
 import { generarPDF, guardarPDF, nombrePDF, urlWhatsApp } from '../../lib/enviarCotizacion'
 import { saveFile } from '../../lib/saveFile'
+import { monthStartISO, dayStartISO, addDays, localDateStr } from '../../lib/dates'
 
 
 const STATUS = {
@@ -384,14 +385,18 @@ function NewQuotePanel({ onClose, onSave, sellers = [], prospects = [], products
 }
 
 // ─── Main QuotesView ──────────────────────────────────────────────────────────
+const PERIODO_TXT = { mes: 'este mes', 90: 'últimos 90 días', todo: 'desde siempre' }
+
 export default function QuotesView() {
   const { sellers }   = useSellers()
   const { prospects, reload: recargarProspectos } = useAdminProspects()
   const { products }  = useProducts()
 
-  // sellerId=null → sin filtro → admin ve todas las cotizaciones de todos los vendedores
-  // useQuoteHistory tiene Realtime incorporado y manejo de errores
-  const { quotes: rawQuotes, loading, error: quotesError, reload } = useQuoteHistory({ sellerId: null })
+  // El periodo manda: los totales de arriba son de TODO el periodo, no de las últimas 200
+  const [periodo, setPeriodo] = useState('mes')
+  const desde = useMemo(() => periodo === 'mes' ? monthStartISO() : periodo === '90' ? dayStartISO(addDays(-90)) : '2000-01-01T00:00:00Z', [periodo])
+  const { quotes: rawQuotes, loading, error: quotesError, reload } = useQuoteHistory({ sellerId: null, desde })
+  const [cambiando, setCambiando] = useState(false)
 
   const [filter,        setFilter]        = useState('all')
   const [sellerFilter,  setSellerFilter]  = useState('all')
@@ -419,6 +424,16 @@ export default function QuotesView() {
       setQuoteItems(data ?? [])
     }
     setLoadingItems(false)
+  }
+
+  // El admin decide en qué quedó: el embudo del prospecto se mueve solo
+  async function cambiarEstado(quote, status) {
+    setCambiando(true); setAviso('')
+    const { error } = await supabase.from('quotes').update({ status }).eq('id', quote.id)
+    setCambiando(false)
+    if (error) { setAviso('No se pudo cambiar: ' + error.message); return }
+    setSelected(s => s && s.id === quote.id ? { ...s, status, due: status === 'sent' ? s.due : '—' } : s)
+    reload(); recargarProspectos()
   }
 
   async function handleDelete(quote) {
@@ -449,7 +464,8 @@ export default function QuotesView() {
     const createdAt = new Date(q.createdAt)
     const dueAt     = new Date(createdAt.getTime() + 15 * 86400000)
     const diffDays  = Math.ceil((dueAt - new Date()) / 86400000)
-    const dueLabel  = diffDays < 0   ? 'Vencida'
+    const dueLabel  = q.status !== 'sent' ? '—'
+                    : diffDays < 0   ? 'Vencida'
                     : diffDays === 0  ? 'Vence hoy'
                     : dueAt.toLocaleDateString('es-MX')
     return {
@@ -521,7 +537,7 @@ export default function QuotesView() {
     const csv = '﻿' + [headers.join(','), ...rows].join('\n')
     saveFile(
       new Blob([csv], { type: 'text/csv;charset=utf-8;' }),
-      `cotizaciones_kiuvo_${new Date().toISOString().slice(0, 10)}.csv`
+      `cotizaciones_kiuvo_${localDateStr()}.csv`
     )
     setExportFlash(true); setTimeout(() => setExportFlash(false), 2200)
   }
@@ -545,7 +561,7 @@ export default function QuotesView() {
     : quotes.filter(q => q.seller_full_name === sellerFilter)
 
   const totals = {
-    all:      sellerBase.filter(q => q.status !== 'rejected').reduce((s, q) => s + q.total, 0),
+    all:      sellerBase.filter(q => q.status !== 'draft').reduce((s, q) => s + q.total, 0),
     sent:     sellerBase.filter(q => q.status === 'sent').reduce((s, q) => s + q.total, 0),
     approved: sellerBase.filter(q => q.status === 'approved').reduce((s, q) => s + q.total, 0),
     rejected: sellerBase.filter(q => q.status === 'rejected').reduce((s, q) => s + q.total, 0),
@@ -564,9 +580,9 @@ export default function QuotesView() {
         `}</style>
         <div className="quotes-summary-grid">
           {[
-            { label: 'Pipeline total', value: fmt(totals.all),      sub: `${sellerBase.length} cotizaciones`, tone: 'ink' },
-            { label: 'Enviadas',       value: fmt(totals.sent),     sub: `${sellerBase.filter(q=>q.status==='sent').length} en espera` },
-            { label: 'Aprobadas',      value: fmt(totals.approved), sub: `${sellerBase.filter(q=>q.status==='approved').length} aprobadas`, tone: 'accent' },
+            { label: 'Cotizado', value: fmt(totals.all), sub: `${sellerBase.filter(q => q.status !== 'draft').length} cotizaciones · ${PERIODO_TXT[periodo]}`, tone: 'ink' },
+            { label: 'Sin respuesta',  value: fmt(totals.sent),     sub: `${sellerBase.filter(q=>q.status==='sent').length} en espera` },
+            { label: 'Vendidas',       value: fmt(totals.approved), sub: `${sellerBase.filter(q=>q.status==='approved').length} ventas`, tone: 'accent' },
             { label: 'Rechazadas',     value: fmt(totals.rejected), sub: `${totals.rejectedCount} cotizacion${totals.rejectedCount !== 1 ? 'es' : ''} perdida${totals.rejectedCount !== 1 ? 's' : ''}` },
           ].map(c => (
             <Card key={c.label} tone={c.tone} style={{ padding: '16px 18px' }}>
@@ -579,12 +595,14 @@ export default function QuotesView() {
 
         {/* Filter bar */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12, flexShrink: 0 }}>
+          <Segmented value={periodo} onChange={setPeriodo}
+            options={[{ id: 'mes', label: 'Este mes' }, { id: '90', label: '90 días' }, { id: 'todo', label: 'Todo' }]} />
           <Segmented
             value={filter}
             onChange={setFilter}
             options={[
               { id: 'all', label: 'Todas' }, { id: 'draft', label: 'Borrador' }, { id: 'sent', label: 'Enviadas' },
-              { id: 'approved', label: 'Aprobadas' }, { id: 'rejected', label: 'Rechazadas' },
+              { id: 'approved', label: 'Vendidas' }, { id: 'rejected', label: 'Rechazadas' },
             ]}
           />
 
@@ -760,6 +778,17 @@ export default function QuotesView() {
               </div>
             ))}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+              {selected.status === 'sent' && (
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <Button variant="accent" icon="check" style={{ flex: 1 }} loading={cambiando} onClick={() => cambiarEstado(selected, 'approved')}>Se vendió</Button>
+                  <Button variant="soft" icon="x" style={{ flex: 1 }} disabled={cambiando} onClick={() => cambiarEstado(selected, 'rejected')}>No se vendió</Button>
+                </div>
+              )}
+              {(selected.status === 'approved' || selected.status === 'rejected') && (
+                <Button variant="soft" block disabled={cambiando} onClick={() => cambiarEstado(selected, 'sent')}>
+                  {selected.status === 'approved' ? 'Deshacer la venta (vuelve a "sin respuesta")' : 'Reabrir (vuelve a "sin respuesta")'}
+                </Button>
+              )}
               <Button block icon="download" loading={downloading === selected.id} onClick={() => generateAndDownloadPDF(selected)}>
                 {downloading === selected.id ? 'Generando PDF…' : 'Descargar PDF'}
               </Button>

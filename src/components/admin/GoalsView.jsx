@@ -99,12 +99,6 @@ function MetasTab({ sellers = [] }) {
   const [dirty,         setDirty]         = useState(false)
   const [saved,         setSaved]         = useState(false)
   const [saveError,     setSaveError]     = useState('')
-  const [teamGoalCustom,setTeamGoalCustom]= useState(null)
-  const [editingTeam,   setEditingTeam]   = useState(false)
-  const [teamDraft,     setTeamDraft]     = useState('')
-  const teamInputRef = useRef(null)
-
-  useEffect(() => { if (editingTeam) teamInputRef.current?.focus() }, [editingTeam])
 
   // ── Load goals from DB when period or sellers change ──
   const loadGoals = useCallback(async () => {
@@ -218,20 +212,6 @@ function MetasTab({ sellers = [] }) {
     setTimeout(() => setSaved(false), 2500)
   }
 
-  function openTeamEdit() {
-    setTeamDraft(String(teamGoalCustom ?? sumIndividual))
-    setEditingTeam(true)
-  }
-
-  function commitTeamGoal() {
-    const n = parseInt(teamDraft.replace(/\D/g, ''), 10)
-    if (!isNaN(n) && n > 0) {
-      setTeamGoalCustom(n === sumIndividual ? null : n)
-      setDirty(true)
-    }
-    setEditingTeam(false)
-  }
-
   const getMeta = init => metas[init] || { ventas: 100000, prospectos: 260, visitas: 1040 }
 
   const sorted = [...sellers].sort((a, b) => {
@@ -241,7 +221,7 @@ function MetasTab({ sellers = [] }) {
   })
 
   const sumIndividual = sellers.reduce((s, sl) => s + getMeta(sl.init).ventas, 0)
-  const teamGoal      = teamGoalCustom ?? sumIndividual
+  const teamGoal      = sumIndividual
   const teamActual    = sellers.reduce((s, sl) => s + getActual(sl.id).ventas, 0)
   const avgCompl      = sorted.length ? Math.round(sorted.reduce((s, sl) => {
     return s + pct(getActual(sl.id).ventas, getMeta(sl.init).ventas)
@@ -273,50 +253,10 @@ function MetasTab({ sellers = [] }) {
 
       {/* Resumen */}
       <div className="sv-tiles">
-        {/* Meta total equipo (editable) */}
         <Card tone="ink" style={{ padding: '16px 18px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 13, fontWeight: 600, opacity: 0.8 }}>Meta total equipo</span>
-            {teamGoalCustom && <Pill tone="on-ink">personalizada</Pill>}
-          </div>
-
-          {editingTeam ? (
-            <input
-              ref={teamInputRef}
-              className="k-input k-input--sm"
-              inputMode="numeric"
-              value={teamDraft}
-              onChange={e => setTeamDraft(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') commitTeamGoal(); if (e.key === 'Escape') setEditingTeam(false) }}
-              onBlur={commitTeamGoal}
-              style={{ marginTop: 8, fontSize: 20, fontWeight: 700 }}
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={openTeamEdit}
-              title="Clic para editar la meta global"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginTop: 10 }}
-            >
-              <span className="k-num" style={{ fontSize: 30 }}>{fmt(teamGoal)}</span>
-              <Icon name="pencil" size={16} color="var(--on-ink-muted)" />
-            </button>
-          )}
-
-          <div style={{ fontSize: 13, opacity: 0.7, marginTop: 6 }}>
-            {period} actual
-            {teamGoalCustom && sumIndividual !== teamGoalCustom && <> · suma individual: {fmt(sumIndividual)}</>}
-          </div>
-
-          {teamGoalCustom && !editingTeam && (
-            <button
-              type="button"
-              onClick={() => { setTeamGoalCustom(null); setDirty(true) }}
-              style={{ marginTop: 8, fontSize: 13, color: 'var(--accent)', textDecoration: 'underline' }}
-            >
-              Restablecer
-            </button>
-          )}
+          <div style={{ fontSize: 13, fontWeight: 600, opacity: 0.8 }}>Meta del equipo</div>
+          <div className="k-num" style={{ fontSize: 30, marginTop: 10 }}>{fmt(teamGoal)}</div>
+          <div style={{ fontSize: 13, opacity: 0.7, marginTop: 6 }}>{period} actual · es la suma de las metas de cada vendedor</div>
         </Card>
 
         {kpis.map(c => (

@@ -7,16 +7,18 @@ import { saveFile } from '../lib/saveFile'
  * - Pass sellerId to scope to a single seller (seller view).
  * - Omit sellerId to get all quotes (admin view).
  */
-export function useQuoteHistory({ sellerId = null, limit = 200 } = {}) {
+export function useQuoteHistory({ sellerId = null, limit = 200, desde = null } = {}) {
   const [quotes,  setQuotes]  = useState([])
   const [loading, setLoading] = useState(true)
   const [error,   setError]   = useState(null)
 
   const fetch = useCallback(async () => {
     if (!isSupabaseConfigured) { setLoading(false); return }
-    setLoading(true)
     setError(null)
 
+    // Con "desde" se trae el periodo completo, por páginas
+    const tope = desde ? 5000 : limit
+    const armar = () => {
     let q = supabase
       .from('quotes')
       .select(`
@@ -26,11 +28,18 @@ export function useQuoteHistory({ sellerId = null, limit = 200 } = {}) {
         items:quote_items ( id, product_name, quantity )
       `)
       .order('created_at', { ascending: false })
-      .limit(limit)
 
     if (sellerId) q = q.eq('seller_id', sellerId)
-
-    const { data, error: qErr } = await q
+    if (desde) q = q.gte('created_at', desde)
+    return q
+    }
+    let data = [], qErr = null
+    for (let i = 0; i < tope; i += 1000) {
+      const r = await armar().range(i, Math.min(i + 999, tope - 1))
+      if (r.error) { qErr = r.error; break }
+      data.push(...(r.data || []))
+      if (!r.data || r.data.length < 1000) break
+    }
     if (qErr) {
       console.error('[useQuoteHistory]', qErr)
       setError(qErr.message)
@@ -60,18 +69,17 @@ export function useQuoteHistory({ sellerId = null, limit = 200 } = {}) {
       productos:    (r.items || []).map(i => ({ name: i.product_name, qty: i.quantity })),
     })))
     setLoading(false)
-  }, [sellerId, limit])
+  }, [sellerId, limit, desde])
 
-  useEffect(() => { fetch() }, [fetch])
+  useEffect(() => { setLoading(true); fetch() }, [fetch])
 
-  // Realtime refresh when a new quote is inserted
+  // Se pone al día al volver a la pestaña y cada 2 minutos
   useEffect(() => {
     if (!isSupabaseConfigured) return
-    const ch = supabase
-      .channel('quotes-history')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'quotes' }, () => fetch())
-      .subscribe()
-    return () => supabase.removeChannel(ch)
+    const t = setInterval(() => { if (!document.hidden) fetch() }, 120000)
+    const alVolver = () => { if (!document.hidden) fetch() }
+    document.addEventListener('visibilitychange', alVolver)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', alVolver) }
   }, [fetch])
 
   return { quotes, loading, error, reload: fetch }

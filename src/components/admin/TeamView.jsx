@@ -1,39 +1,18 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import Icon from '../shared/Icon'
 import { useSellers } from '../../hooks/useSellers'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
+import { monthStartISO } from '../../lib/dates'
 import { Card, Button, IconButton, Pill, Label, Avatar, Segmented, SearchInput, Modal, Empty, ProgressBar } from '../ui'
 
-// Extended seller data — populated from state when admin edits (starts empty for real sellers)
-const INIT_EXT = {}
-const SELLER_ACTIVITY = {}
+const fmt = n => '$' + Math.round(n || 0).toLocaleString('es-MX')
+const pctDe = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0)
 
-const KIND_ICON = {
-  win:   'trophy',
-  visit: 'map-pin',
-  quote: 'file-text',
-  stage: 'arrows-horizontal',
-  call:  'phone',
-  new:   'user-plus',
+const RESULTADO = {
+  venta: 'Venta', cotizacion: 'Pidió cotización', cita: 'Agendó cita', volver: 'Pidió que regrese',
+  no_estaba: 'No estaba el encargado', no_interesa: 'No le interesa', cerrado: 'Estaba cerrado',
 }
-
-const ROLE_CFG = {
-  seller: { label: 'Vendedor', icon: 'user-cog',     tone: 'sky' },
-  admin:  { label: 'Admin',    icon: 'shield-check', tone: 'lilac' },
-}
-const ROLE_OPTIONS = Object.entries(ROLE_CFG).map(([id, cfg]) => ({ id, label: cfg.label, icon: cfg.icon }))
-
-const fmt = n => '$' + (n||0).toLocaleString('es-MX')
-const compTone = c => (c >= 85 ? 'success' : c >= 75 ? 'warning' : 'coral')
-
-function StatusPill({ status }) {
-  return (
-    <Pill tone={status === 'active' ? 'success' : undefined}>
-      <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'currentColor' }} />
-      {status === 'active' ? 'Activo' : 'Inactivo'}
-    </Pill>
-  )
-}
+const cuando = iso => new Date(iso).toLocaleString('es-MX', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 
 // ─── Alta de vendedores ───────────────────────────────────────────────────────
 function InviteModal({ onClose }) {
@@ -46,7 +25,7 @@ function InviteModal({ onClose }) {
         <div style={{ fontSize: 15, lineHeight: 1.5 }}>
           Las cuentas nuevas se crean desde Supabase (Authentication → Users). Al crearse, el vendedor aparece aquí automáticamente.
           <div className="k-muted" style={{ fontSize: 13, marginTop: 10 }}>
-            Toda cuenta nueva entra como vendedor. Desde esta pantalla puedes ajustar su meta mensual.
+            Toda cuenta nueva entra como vendedor. Aquí le pones su meta y decides si sale a campo.
           </div>
         </div>
       </div>
@@ -54,338 +33,202 @@ function InviteModal({ onClose }) {
   )
 }
 
-function Section({ label, children }) {
-  return (
-    <div style={{ marginBottom: 20 }}>
-      <Label>{label}</Label>
-      {children}
-    </div>
-  )
-}
-
-function InfoRow({ icon, children, action }) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, padding: '6px 6px 6px 16px', background: 'var(--surface)', borderRadius: 'var(--r-md)' }}>
-      <Icon name={icon} size={18} color="var(--fg-secondary)" />
-      <div style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis' }}>{children}</div>
-      {action}
-    </div>
-  )
-}
-
-// ─── Detail ───────────────────────────────────────────────────────────────────
-function SellerDetailPanel({ seller, ext: extProp, onUpdateExt, onClose }) {
-  const ext = extProp || { role: 'seller', status: 'active', zone: '—', email: '', lastSeen: '—', meta: seller?.goal || 0 }
-  const [tab, setTab]         = useState('activity')
-  const [editMeta, setEditMeta] = useState(false)
-  const [metaDraft, setMetaDraft] = useState(String(ext.meta))
-  const [editZone, setEditZone]  = useState(false)
-  const [zoneDraft, setZoneDraft] = useState(ext.zone)
-
-  const goal       = ext.meta || seller.goal
-  const pct        = Math.round((seller.current / goal) * 100)
-  const roleCfg    = ROLE_CFG[ext.role] || ROLE_CFG.seller
-  const acts       = SELLER_ACTIVITY[seller.init] || []
-
-  function saveMeta() {
-    const v = parseInt(metaDraft.replace(/\D/g, ''), 10)
-    if (v > 0) onUpdateExt('meta', v)
-    setEditMeta(false)
-  }
-  function saveZone() {
-    if (zoneDraft.trim()) onUpdateExt('zone', zoneDraft.trim())
-    setEditZone(false)
-  }
-
+// ─── Detalle ──────────────────────────────────────────────────────────────────
+function SellerDetail({ seller, onCambio, onClose }) {
   const [enCampo, setEnCampo] = useState(seller.enCampo)
+  const [meta, setMeta] = useState(seller.goal)
+  const [editando, setEditando] = useState(false)
+  const [borrador, setBorrador] = useState(String(seller.goal))
+  const [error, setError] = useState('')
+  const [mes, setMes] = useState(null)
+  const [recientes, setRecientes] = useState(null)
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return
+    let vigente = true
+    const desde = monthStartISO()
+    Promise.all([
+      supabase.from('visits').select('id', { count: 'exact', head: true }).eq('seller_id', seller.id).eq('kind', 'visit').gte('created_at', desde),
+      supabase.from('quotes').select('id', { count: 'exact', head: true }).eq('seller_id', seller.id).neq('status', 'draft').gte('created_at', desde),
+      supabase.from('visits').select('id, outcome, created_at, prospect:prospects ( name ), business:businesses ( name )')
+        .eq('seller_id', seller.id).eq('kind', 'visit').order('created_at', { ascending: false }).limit(8),
+    ]).then(([puertas, cotiz, ultimas]) => {
+      if (!vigente) return
+      setMes({ puertas: puertas.count || 0, cotizaciones: cotiz.count || 0 })
+      setRecientes(ultimas.data || [])
+    })
+    return () => { vigente = false }
+  }, [seller.id])
+
   async function cambiarEnCampo() {
     const nuevo = !enCampo
-    const { error } = await supabase.from('profiles').update({ en_campo: nuevo }).eq('id', seller.id)
-    if (!error) setEnCampo(nuevo)
+    setError('')
+    const { error: e } = await supabase.from('profiles').update({ en_campo: nuevo }).eq('id', seller.id)
+    if (e) { setError('No se pudo guardar: ' + e.message); return }
+    setEnCampo(nuevo); onCambio()
   }
 
-  const kpis = [
-    { label: 'Meta',         value: fmt(goal) },
-    { label: 'Avance',       value: fmt(seller.current) },
-    { label: 'Prospectos',   value: seller.prospects },
-    { label: 'Ganado total', value: fmt(seller.won) },
+  async function guardarMeta() {
+    const v = parseInt(borrador.replace(/\D/g, ''), 10)
+    if (!(v > 0)) { setEditando(false); return }
+    setError('')
+    const { error: e } = await supabase.from('profiles').update({ goal_amount: v }).eq('id', seller.id)
+    if (e) { setError('No se pudo guardar: ' + e.message); return }
+    // La meta del mes vive en dos lados: se mantienen iguales
+    await supabase.from('seller_goals').update({ goal_ventas: v, updated_at: new Date().toISOString() }).eq('seller_id', seller.id).eq('period', 'Mes')
+    setMeta(v); setEditando(false); onCambio()
+  }
+
+  const pct = pctDe(seller.current, meta)
+  const datos = [
+    { label: 'Vendido este mes', value: fmt(seller.current) },
+    { label: 'Puertas este mes', value: mes ? mes.puertas : '…' },
+    { label: 'Cotizaciones este mes', value: mes ? mes.cotizaciones : '…' },
+    { label: 'Prospectos a su cargo', value: seller.prospects },
   ]
 
   return (
-    <Modal title="Perfil del vendedor" onClose={onClose}>
-      {/* Encabezado */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 12 }}>
+    <Modal title="Vendedor" onClose={onClose}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 16 }}>
         <Avatar initials={seller.init} color={seller.color} size="lg" />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="k-h2">{seller.name}</div>
-          {ext.email && <div className="k-muted" style={{ fontSize: 13, marginTop: 2 }}>{ext.email}</div>}
+          <div className="k-muted" style={{ fontSize: 13, marginTop: 2 }}>Último registro: {seller.lastSeen}</div>
         </div>
-      </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 18 }}>
-        <Pill tone={roleCfg.tone} icon={roleCfg.icon}>{roleCfg.label}</Pill>
-        <StatusPill status={ext.status} />
-        <span className="k-dim" style={{ fontSize: 13, marginLeft: 'auto' }}>Último acceso: {ext.lastSeen}</span>
+        <Pill tone={enCampo ? 'success' : undefined}>{enCampo ? 'Sale a campo' : 'No sale a campo'}</Pill>
       </div>
 
-      <Segmented
-        surface value={tab} onChange={setTab} style={{ marginBottom: 18 }}
-        options={[
-          { id: 'activity', label: 'Actividad',     icon: 'history' },
-          { id: 'config',   label: 'Configuración', icon: 'settings' },
-        ]}
-      />
-
-      {/* ── Actividad ── */}
-      {tab === 'activity' && (
-        <div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 18 }}>
-            {kpis.map(m => (
-              <Card key={m.label} style={{ padding: 14 }}>
-                <div className="k-muted" style={{ fontSize: 13 }}>{m.label}</div>
-                <div className="k-num" style={{ fontSize: 22, marginTop: 8 }}>{m.value}</div>
-              </Card>
-            ))}
-          </div>
-
-          <Card style={{ marginBottom: 18 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
-              <span style={{ fontSize: 14, fontWeight: 600 }}>Meta mensual</span>
-              <span className="k-num" style={{ fontSize: 18 }}>{pct}%</span>
-            </div>
-            <ProgressBar value={seller.current} max={goal} color={pct >= 80 ? 'var(--success)' : 'var(--primary-bg)'} />
-            <div className="k-dim" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginTop: 6 }}>
-              <span>{fmt(seller.current)}</span>
-              <span>{fmt(goal)}</span>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '18px 0 8px' }}>
-              <span style={{ fontSize: 14, fontWeight: 600 }}>Cumplimiento de seguimiento</span>
-              <Pill tone={compTone(seller.compliance)}>{seller.compliance}%</Pill>
-            </div>
-            <ProgressBar value={seller.compliance} max={100} color="var(--accent-2)" height={6} />
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 16 }}>
+        {datos.map(m => (
+          <Card key={m.label} style={{ padding: 14 }}>
+            <div className="k-muted" style={{ fontSize: 13 }}>{m.label}</div>
+            <div className="k-num" style={{ fontSize: 22, marginTop: 8 }}>{m.value}</div>
           </Card>
+        ))}
+      </div>
 
-          <Label>Actividad reciente</Label>
-          {acts.length === 0 ? (
-            <Empty icon="history">Sin actividad registrada.</Empty>
-          ) : (
-            <Card flush>
-              {acts.map((a, i) => (
-                <div key={i} className="k-row">
-                  <span className="k-avatar k-avatar--sm" style={{ background: 'var(--bg-secondary)', color: 'var(--fg)' }}>
-                    <Icon name={KIND_ICON[a.kind] || KIND_ICON.visit} size={15} />
-                  </span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 14 }}>
-                      <span className="k-muted">{a.what}</span>{' '}
-                      <span style={{ fontWeight: 600 }}>{a.target}</span>
-                      {a.detail && <span className="k-muted"> · {a.detail}</span>}
-                    </div>
-                    <div className="k-dim" style={{ fontSize: 12, marginTop: 2 }}>{a.time}</div>
-                  </div>
+      <Label>Meta de ventas del mes</Label>
+      <Card style={{ marginBottom: 16 }}>
+        {editando ? (
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input autoFocus className="k-input" inputMode="numeric" value={borrador}
+              onChange={e => setBorrador(e.target.value.replace(/\D/g, ''))}
+              onKeyDown={e => { if (e.key === 'Enter') guardarMeta(); if (e.key === 'Escape') setEditando(false) }} />
+            <IconButton icon="check" label="Guardar meta" variant="ink" onClick={guardarMeta} />
+            <IconButton icon="x" label="Cancelar" variant="soft" onClick={() => setEditando(false)} />
+          </div>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="k-num" style={{ fontSize: 24, flex: 1 }}>{fmt(meta)}</span>
+            <span className="k-num" style={{ fontSize: 18 }}>{pct}%</span>
+            <IconButton icon="pencil" label="Cambiar meta" variant="soft" iconSize={18} onClick={() => { setBorrador(String(meta)); setEditando(true) }} />
+          </div>
+        )}
+        <div style={{ marginTop: 10 }}><ProgressBar value={seller.current} max={meta || 1} color={pct >= 80 ? 'var(--success)' : 'var(--primary-bg)'} /></div>
+        <div className="k-dim" style={{ fontSize: 13, marginTop: 6 }}>Es la misma meta que ve en su celular.</div>
+      </Card>
+
+      <Label>Trabajo en campo</Label>
+      <Card style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 12 }}>
+        <Icon name={enCampo ? 'circle-check' : 'circle-dashed'} size={20} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 15, fontWeight: 500 }}>{enCampo ? 'Sale a campo' : 'No está saliendo'}</div>
+          <div className="k-dim" style={{ fontSize: 13 }}>
+            {enCampo ? 'Cuenta en el Resumen, en Supervisión y al asignar rutas' : 'No cuenta en los números del equipo ni aparece al asignar rutas. Su cuenta sigue funcionando'}
+          </div>
+        </div>
+        <Button variant="soft" size="sm" onClick={cambiarEnCampo}>{enCampo ? 'Quitar' : 'Activar'}</Button>
+      </Card>
+      {error && <div style={{ color: 'var(--coral-fg)', fontSize: 14, marginBottom: 12 }}>{error}</div>}
+
+      <Label>Últimas puertas</Label>
+      {!recientes ? (
+        <div className="k-dim" style={{ fontSize: 14 }}>Cargando…</div>
+      ) : recientes.length === 0 ? (
+        <Empty icon="history">Todavía no registra ninguna puerta.</Empty>
+      ) : (
+        <Card flush>
+          {recientes.map(v => (
+            <div key={v.id} className="k-row">
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {v.prospect?.name || v.business?.name || 'Negocio'}
                 </div>
-              ))}
-            </Card>
-          )}
-        </div>
-      )}
-
-      {/* ── Configuración ── */}
-      {tab === 'config' && (
-        <div>
-          <Section label="Rol en el sistema">
-            <Segmented size="lg" surface options={ROLE_OPTIONS} value={ext.role} onChange={k => onUpdateExt('role', k)} />
-          </Section>
-
-          <Section label="Trabajo en campo">
-            <InfoRow
-              icon={enCampo ? 'circle-check' : 'circle-dashed'}
-              action={<Button variant="soft" size="sm" onClick={cambiarEnCampo}>{enCampo ? 'Quitar' : 'Activar'}</Button>}
-            >
-              {enCampo ? 'Sale a campo' : 'No está saliendo'}
-              <div className="k-dim" style={{ fontSize: 12, fontWeight: 400 }}>
-                {enCampo ? 'Aparece al asignar rutas y en Supervisión' : 'No aparece al asignar rutas. Su cuenta sigue funcionando'}
+                <div className="k-dim" style={{ fontSize: 12, marginTop: 2 }}>{cuando(v.created_at)}</div>
               </div>
-            </InfoRow>
-          </Section>
-
-          <Section label="Zona asignada">
-            {editZone ? (
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input
-                  autoFocus
-                  className="k-input"
-                  value={zoneDraft}
-                  onChange={e => setZoneDraft(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') saveZone(); if (e.key === 'Escape') setEditZone(false) }}
-                />
-                <IconButton icon="check" label="Guardar zona" variant="ink" onClick={saveZone} />
-                <IconButton icon="x" label="Cancelar" variant="soft" onClick={() => setEditZone(false)} />
-              </div>
-            ) : (
-              <InfoRow icon="map-pin" action={<IconButton icon="pencil" label="Editar zona" variant="soft" iconSize={18} onClick={() => setEditZone(true)} />}>
-                {ext.zone}
-              </InfoRow>
-            )}
-          </Section>
-
-          <Section label="Meta mensual de ventas">
-            {editMeta ? (
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input
-                  autoFocus
-                  className="k-input"
-                  inputMode="numeric"
-                  value={metaDraft}
-                  onChange={e => setMetaDraft(e.target.value.replace(/\D/g, ''))}
-                  onKeyDown={e => { if (e.key === 'Enter') saveMeta(); if (e.key === 'Escape') setEditMeta(false) }}
-                />
-                <IconButton icon="check" label="Guardar meta" variant="ink" onClick={saveMeta} />
-                <IconButton icon="x" label="Cancelar" variant="soft" onClick={() => setEditMeta(false)} />
-              </div>
-            ) : (
-              <InfoRow icon="target" action={<IconButton icon="pencil" label="Editar meta" variant="soft" iconSize={18} onClick={() => { setMetaDraft(String(ext.meta)); setEditMeta(true) }} />}>
-                <span className="k-num" style={{ fontSize: 18 }}>{fmt(ext.meta)}</span>
-              </InfoRow>
-            )}
-          </Section>
-
-          {ext.email && (
-            <Section label="Contacto">
-              <InfoRow icon="mail">{ext.email}</InfoRow>
-            </Section>
-          )}
-        </div>
+              <Pill tone={v.outcome === 'venta' ? 'accent' : undefined}>{RESULTADO[v.outcome] || 'Visita'}</Pill>
+            </div>
+          ))}
+        </Card>
       )}
     </Modal>
   )
 }
 
-// ─── Main view ────────────────────────────────────────────────────────────────
+// ─── Vista ────────────────────────────────────────────────────────────────────
 export default function TeamView() {
-  const { sellers: sellerList, reload: reloadSellers } = useSellers()
-  const [exts,        setExts]        = useState(INIT_EXT)
-  const [search,      setSearch]      = useState('')
-  const [roleFilter,  setRoleFilter]  = useState('all')
-  const [statFilter,  setStatFilter]  = useState('all')
-  const [selected,    setSelected]    = useState(null)
-  const [showInvite,  setShowInvite]  = useState(false)
+  const { sellers, loading, reload } = useSellers()
+  const [search, setSearch] = useState('')
+  const [filtro, setFiltro] = useState('campo')
+  const [abierto, setAbierto] = useState(null)
+  const [showInvite, setShowInvite] = useState(false)
 
-  const sellers = sellerList.map(s => ({
-    ...s,
-    ext: exts[s.init] || { role: 'seller', status: 'active', zone: '—', email: '', lastSeen: s.lastSeen || '—', meta: s.goal },
-  }))
-
-  const filtered = sellers.filter(s => {
-    const q = search.toLowerCase()
-    const matchQ  = !q || s.name.toLowerCase().includes(q) || s.ext.zone.toLowerCase().includes(q) || s.ext.email.toLowerCase().includes(q)
-    const matchR  = roleFilter === 'all' || s.ext.role === roleFilter
-    const matchSt = statFilter === 'all' || s.ext.status === statFilter
-    return matchQ && matchR && matchSt
-  })
-
-  function updateExt(init, key, val) {
-    setExts(prev => ({ ...prev, [init]: { ...prev[init], [key]: val } }))
-    if (selected?.init === init) {
-      setSelected(prev => prev ? { ...prev, ext: { ...prev.ext, [key]: val } } : null)
-    }
-    if (key === 'meta' && isSupabaseConfigured) {
-      const seller = sellerList.find(s => s.init === init)
-      if (seller) {
-        supabase.from('profiles')
-          .update({ goal_amount: val })
-          .eq('id', seller.id)
-          .then(({ error }) => { if (!error) reloadSellers() })
-      }
-    }
-  }
-
-  const sorted = [...filtered].sort((a, b) => {
-    const statOrder = { active: 0, inactive: 1 }
-    return (statOrder[a.ext.status] || 0) - (statOrder[b.ext.status] || 0) || (b.current / b.goal) - (a.current / a.goal)
-  })
+  const q = search.trim().toLowerCase()
+  const visibles = sellers
+    .filter(s => (filtro === 'todos' || s.enCampo) && (!q || s.name.toLowerCase().includes(q)))
+    .sort((a, b) => (b.enCampo - a.enCampo) || (b.current - a.current) || a.name.localeCompare(b.name))
+  const fuera = sellers.filter(s => !s.enCampo).length
 
   return (
     <div className="sv-scroll" style={{ minWidth: 0 }}>
-
-      {/* Toolbar */}
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginBottom: 16 }}>
-        <SearchInput small value={search} onChange={setSearch} placeholder="Buscar vendedor, zona o email…" style={{ flex: '1 1 220px', maxWidth: 320 }} />
-        <Segmented value={roleFilter} onChange={setRoleFilter}
-          options={[{ id: 'all', label: 'Todos' }, { id: 'seller', label: 'Vendedores' }, { id: 'admin', label: 'Admins' }]} />
-        <Segmented value={statFilter} onChange={setStatFilter}
-          options={[{ id: 'all', label: 'Todos' }, { id: 'active', label: 'Activos' }, { id: 'inactive', label: 'Inactivos' }]} />
+        <SearchInput small value={search} onChange={setSearch} placeholder="Buscar vendedor…" style={{ flex: '1 1 220px', maxWidth: 320 }} />
+        <Segmented value={filtro} onChange={setFiltro}
+          options={[{ id: 'campo', label: 'En campo' }, { id: 'todos', label: `Todos${fuera ? ` (${sellers.length})` : ''}` }]} />
         <div style={{ flex: 1 }} />
-        <span className="k-dim" style={{ fontSize: 13 }}>
-          {filtered.length} vendedor{filtered.length !== 1 ? 'es' : ''}
-        </span>
         <Button variant="accent" icon="user-plus" onClick={() => setShowInvite(true)}>Agregar vendedor</Button>
       </div>
 
-      {/* Table */}
       <Card flush>
-        {sorted.length === 0 ? (
-          <Empty icon="users-group">Sin vendedores con estos filtros</Empty>
+        {loading && !sellers.length ? (
+          <div className="k-dim" style={{ padding: 20 }}>Cargando equipo…</div>
+        ) : visibles.length === 0 ? (
+          <Empty icon="users-group">{filtro === 'campo' ? 'Nadie está marcado "en campo". Cámbialo en Todos.' : 'Sin vendedores.'}</Empty>
         ) : (
           <div style={{ overflowX: 'auto' }}>
-            <table className="k-table k-table--click" style={{ minWidth: 920 }}>
+            <table className="k-table k-table--click" style={{ minWidth: 720 }}>
               <thead>
                 <tr>
-                  {['Vendedor', 'Rol', 'Zona', 'Meta mensual', 'Cumplimiento', 'Prospectos', 'Último acceso', 'Estado', ''].map((h, i) => (
-                    <th key={i} style={{ textAlign: i === 0 || i === 3 ? 'left' : 'center' }}>{h}</th>
+                  {['Vendedor', 'Meta del mes', 'Prospectos', 'Vendido en total', 'Último registro', ''].map((h, i) => (
+                    <th key={i} style={{ textAlign: i < 2 ? 'left' : 'center' }}>{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {sorted.map(s => {
-                  const { ext } = s
-                  const roleCfg = ROLE_CFG[ext.role] || ROLE_CFG.seller
-                  const goal = ext.meta || s.goal
-                  const pct = Math.round((s.current / goal) * 100)
-                  const isInactive = ext.status === 'inactive'
-
+                {visibles.map(s => {
+                  const pct = pctDe(s.current, s.goal)
                   return (
-                    <tr key={s.id} onClick={() => setSelected({ ...s })} style={{ opacity: isInactive ? 0.55 : 1 }}>
+                    <tr key={s.id} onClick={() => setAbierto(s)} style={{ opacity: s.enCampo ? 1 : 0.6 }}>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                           <Avatar initials={s.init} color={s.color} />
                           <div>
                             <div style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{s.name}</div>
-                            {ext.email && <div className="k-dim" style={{ fontSize: 12, marginTop: 1 }}>{ext.email}</div>}
+                            <div className="k-dim" style={{ fontSize: 12, marginTop: 1 }}>{s.enCampo ? 'Sale a campo' : 'No sale a campo'}</div>
                           </div>
                         </div>
                       </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <Pill tone={roleCfg.tone} icon={roleCfg.icon}>{roleCfg.label}</Pill>
-                      </td>
-                      <td className="k-muted" style={{ textAlign: 'center' }}>{ext.zone}</td>
-                      <td style={{ minWidth: 190 }}>
+                      <td style={{ minWidth: 210 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 }}>
                           <span className="k-num" style={{ fontSize: 16 }}>{pct}%</span>
-                          <span className="k-dim" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmt(s.current)} / {fmt(ext.meta)}</span>
+                          <span className="k-dim" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmt(s.current)} / {fmt(s.goal)}</span>
                         </div>
-                        <ProgressBar value={s.current} max={goal} color={pct >= 80 ? 'var(--success)' : 'var(--primary-bg)'} height={6} />
+                        <ProgressBar value={s.current} max={s.goal || 1} color={pct >= 80 ? 'var(--success)' : 'var(--primary-bg)'} height={6} />
                       </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <Pill tone={compTone(s.compliance)}>{s.compliance}%</Pill>
-                      </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <span className="k-num" style={{ fontSize: 16 }}>{s.prospects}</span>
-                      </td>
-                      <td className="k-dim" style={{ textAlign: 'center', fontSize: 13, whiteSpace: 'nowrap' }}>{ext.lastSeen}</td>
-                      <td style={{ textAlign: 'center' }}>
-                        <button
-                          type="button"
-                          title={ext.status === 'active' ? 'Desactivar' : 'Reactivar'}
-                          onClick={e => { e.stopPropagation(); updateExt(s.init, 'status', ext.status === 'active' ? 'inactive' : 'active') }}
-                          style={{ minHeight: 36 }}
-                        >
-                          <StatusPill status={ext.status} />
-                        </button>
-                      </td>
-                      <td style={{ textAlign: 'center', width: 40 }}>
-                        <Icon name="chevron-right" size={18} color="var(--fg-tertiary)" />
-                      </td>
+                      <td style={{ textAlign: 'center' }}><span className="k-num" style={{ fontSize: 16 }}>{s.prospects}</span></td>
+                      <td style={{ textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{fmt(s.won)}</td>
+                      <td className="k-dim" style={{ textAlign: 'center', fontSize: 13, whiteSpace: 'nowrap' }}>{s.lastSeen}</td>
+                      <td style={{ textAlign: 'center', width: 40 }}><Icon name="chevron-right" size={18} color="var(--fg-tertiary)" /></td>
                     </tr>
                   )
                 })}
@@ -395,17 +238,7 @@ export default function TeamView() {
         )}
       </Card>
 
-      {/* ── Detail ── */}
-      {selected && (
-        <SellerDetailPanel
-          seller={selected}
-          ext={exts[selected.init] || INIT_EXT[selected.init]}
-          onUpdateExt={(key, val) => updateExt(selected.init, key, val)}
-          onClose={() => setSelected(null)}
-        />
-      )}
-
-      {/* ── Alta ── */}
+      {abierto && <SellerDetail key={abierto.id} seller={abierto} onCambio={reload} onClose={() => setAbierto(null)} />}
       {showInvite && <InviteModal onClose={() => setShowInvite(false)} />}
     </div>
   )

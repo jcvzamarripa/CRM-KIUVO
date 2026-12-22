@@ -19,7 +19,7 @@ function buildPeriods() {
     { id: 'today',  label: 'Hoy',             from: todayS,                    to: todayS },
     { id: 'week',   label: 'Semana',           from: toISO(monday),             to: todayS },
     { id: 'month',  label: 'Mes',              from: todayS.slice(0, 8) + '01', to: todayS },
-    { id: 'q90',    label: 'Trimestre',        from: toISO(q90),                to: todayS },
+    { id: 'q90',    label: '90 días',        from: toISO(q90),                to: todayS },
   ]
 }
 
@@ -164,7 +164,7 @@ function exportSellerCSV(stats, periodLabel) {
   ]
   triggerDownload(
     new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' }),
-    `reporte_vendedores_${new Date().toISOString().slice(0, 10)}.csv`
+    `reporte_vendedores_${localDateStr()}.csv`
   )
 }
 
@@ -219,7 +219,7 @@ function exportSellerXLS(stats, periodLabel) {
 
   triggerDownload(
     new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8;' }),
-    `reporte_vendedores_${new Date().toISOString().slice(0, 10)}.xls`
+    `reporte_vendedores_${localDateStr()}.xls`
   )
 }
 
@@ -475,29 +475,6 @@ function EmbudoTab({ stageData = [] }) {
           </div>
         )}
       </ChartCard>
-      <ChartCard title="Tasas de conversión" sub="Entre etapas consecutivas">
-        {!hasData ? (
-          <Empty icon="trending-up">Sin datos suficientes</Empty>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {stageData.slice(0, -1).map((s, i) => {
-              const next = stageData[i + 1]
-              const rate = s.count > 0 ? Math.round((next.count / s.count) * 100) : 0
-              return (
-                <div key={s.label}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, marginBottom: 6 }}>
-                    <span className="k-muted">{s.label}</span>
-                    <Icon name="arrow-right" size={14} color="var(--fg-tertiary)" />
-                    <span className="k-muted" style={{ flex: 1 }}>{next.label}</span>
-                    <span className="k-num" style={{ fontSize: 16 }}>{rate}%</span>
-                  </div>
-                  <ProgressBar value={rate} max={100} color={next.color} />
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </ChartCard>
     </div>
   )
 }
@@ -517,10 +494,7 @@ export default function ReportsView() {
 
   const stats = useSellerStats(sellers, activities, period.from, period.to)
 
-  const totalWon      = sellers.reduce((s, r) => s + (r.won || 0), 0)
-  const totalGoal     = sellers.reduce((s, r) => s + (r.goal || 100000), 0)
-  const avgCompliance = sellers.length ? Math.round(sellers.reduce((s, r) => s + (r.compliance || 0), 0) / sellers.length) : 0
-  const totalProspects= sellers.reduce((s, r) => s + (r.prospects || 0), 0)
+  const tot = k => stats.reduce((s, r) => s + (r[k] || 0), 0)
 
   function handleCSV() {
     exportSellerCSV(stats, period.label)
@@ -537,11 +511,12 @@ export default function ReportsView() {
     { id: 'embudo',  label: 'Embudo',       icon: 'trending-up' },
   ]
 
+  const cuando = { today: 'hoy', week: 'esta semana', month: 'este mes', q90: 'en 90 días' }[period.id]
   const KPIS = [
-    { label: 'Total ganado',          value: fmt(totalWon),         sub: 'acumulado histórico', tone: 'ink' },
-    { label: 'Meta total del equipo', value: fmt(totalGoal),        sub: 'objetivo mensual' },
-    { label: 'Cumplimiento promedio', value: pctFmt(avgCompliance), sub: 'ventas del mes contra la meta', tone: 'accent' },
-    { label: 'Prospectos activos',    value: totalProspects,        sub: 'en pipeline total' },
+    { label: `Vendido ${cuando}`,    value: fmt(tot('wonAmt')),    sub: `${tot('wins')} venta${tot('wins') === 1 ? '' : 's'}`, tone: 'ink' },
+    { label: 'Puertas tocadas',      value: tot('visits'),         sub: cuando },
+    { label: 'Cotizado',             value: fmt(tot('quotedAmt')), sub: `${tot('quotes')} cotizacion${tot('quotes') === 1 ? '' : 'es'} ${cuando}`, tone: 'accent' },
+    { label: 'Prospectos nuevos',    value: tot('newProsp'),       sub: cuando },
   ]
 
   return (
@@ -550,11 +525,11 @@ export default function ReportsView() {
       {/* ── Header: tabs + período ── */}
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 18 }}>
         <Segmented size="lg" surface options={TABS} value={tab} onChange={setTab} />
-        <Segmented options={PERIODS.map(p => ({ id: p.id, label: p.label }))} value={periodId} onChange={setPeriodId} />
+        {tab === 'sellers' && <Segmented options={PERIODS.map(p => ({ id: p.id, label: p.label }))} value={periodId} onChange={setPeriodId} />}
       </div>
 
       {/* ── KPIs de resumen ── */}
-      <div className="sv-tiles">
+      {tab === 'sellers' && <div className="sv-tiles">
         {KPIS.map(c => (
           <Card key={c.label} tone={c.tone} style={{ padding: '16px 18px' }}>
             <div style={{ fontSize: 13, fontWeight: 600, opacity: 0.8 }}>{c.label}</div>
@@ -562,7 +537,7 @@ export default function ReportsView() {
             <div style={{ fontSize: 13, opacity: 0.7, marginTop: 6 }}>{c.sub}</div>
           </Card>
         ))}
-      </div>
+      </div>}
 
       {/* ── Contenido del tab ── */}
       {tab === 'sellers' && (
