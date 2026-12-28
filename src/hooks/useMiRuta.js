@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { getQueue } from '../lib/offlineQueue'
@@ -41,9 +41,14 @@ export function useMiRuta() {
   const userId = user?.id
   const [rutas,    setRutas]    = useState([])
   const [rutaId,   ponerRuta]   = useState(null)
-  const escogida = useRef(null)     // la que el vendedor abrió a mano
-  const setRutaId = useCallback(id => { escogida.current = id; ponerRuta(id) }, [])
+  // Puede llevar varias rutas a la vez: la que abrió a mano se recuerda todo el
+  // día, aunque cambie de pantalla o cierre la app
+  const setRutaId = useCallback(id => {
+    guardarCache(userId, () => ({ elegida: { id, dia: hoy() } }))
+    ponerRuta(id)
+  }, [userId])
   const [paradas,  setParadas]  = useState([])
+  const [estadoParadas, setEstadoParadas] = useState('cargando')   // cargando | ok | error
   const [loading,  setLoading]  = useState(true)
   const [error,    setError]    = useState(null)
 
@@ -51,7 +56,10 @@ export function useMiRuta() {
   const mostrar = useCallback(lista => {
     setRutas(lista)
     const d = hoy()
+    const guardada = leerCache(userId).elegida
+    const aMano = guardada?.dia === d ? guardada.id : null
     const elegida =
+      lista.find(r => r.id === aMano && r.status !== 'terminada') ||
       lista.find(r => r.fecha === d && r.status !== 'terminada' && !r.reserva) ||
       lista.find(r => r.fecha === d && r.status !== 'terminada') ||
       lista.find(r => r.status !== 'terminada') ||
@@ -60,9 +68,9 @@ export function useMiRuta() {
     // teléfono abierto desde ayer, en la mañana debe cambiar sola.
     ponerRuta(prev => {
       const actual = lista.find(r => r.id === prev)
-      return actual && (actual.fecha === d || actual.id === escogida.current) ? prev : elegida?.id || null
+      return actual && (actual.fecha === d || actual.id === aMano) ? prev : elegida?.id || null
     })
-  }, [])
+  }, [userId])
 
   const cargarRutas = useCallback(async () => {
     if (!isSupabaseConfigured) { setLoading(false); return }
@@ -94,6 +102,14 @@ export function useMiRuta() {
     }
     mostrar(lista)
     setLoading(false)
+
+    // Baja de una vez las puertas de sus otras rutas: así puede cambiar de ruta sin señal
+    const faltan = lista.filter(r => r.status !== 'terminada' && !leerCache(userId).paradas[r.id]).map(r => r.id)
+    if (err || sinSesion || !faltan.length) return
+    const { data: puertas } = await supabase.from('v_paradas').select('*').in('route_id', faltan).order('orden')
+    if (puertas?.length) guardarCache(userId, b => ({
+      paradas: { ...Object.fromEntries(faltan.map(id => [id, puertas.filter(p => p.route_id === id)]).filter(([, l]) => l.length)), ...b.paradas },
+    }))
   }, [userId, mostrar])
 
   useEffect(() => { cargarRutas() }, [cargarRutas])
@@ -110,7 +126,9 @@ export function useMiRuta() {
     if (!rutaId || !isSupabaseConfigured) { setParadas([]); return }
     let vigente = true
     const guardadasYa = leerCache(userId).paradas[rutaId]
-    if (guardadasYa) setParadas(guardadasYa)
+    // Nunca dejar a la vista las puertas de la ruta anterior
+    setParadas(guardadasYa || [])
+    setEstadoParadas(guardadasYa ? 'ok' : 'cargando')
     supabase
       .from('v_paradas')
       .select('*')
@@ -119,7 +137,7 @@ export function useMiRuta() {
       .then(({ data, error: err }) => {
         if (!vigente) return
         const guardadas = leerCache(userId).paradas[rutaId]
-        if (err && !guardadas) { setError(err.message); return }
+        if (err && !guardadas) { setEstadoParadas('error'); return }
         // Lo registrado sin señal aún no está en la base: no debe verse pendiente
         const enCola = Object.fromEntries(getQueue()
           .filter(i => i.type === 'PARADA')
@@ -128,6 +146,7 @@ export function useMiRuta() {
           ? { ...p, status: 'hecha', outcome: enCola[p.id].outcome, visit_id: enCola[p.id].visit_id }
           : p)
         setParadas(lista)
+        setEstadoParadas('ok')
         if (!err) guardarCache(userId, b => ({ paradas: { ...b.paradas, [rutaId]: lista } }))
       })
     return () => { vigente = false }
@@ -151,7 +170,8 @@ export function useMiRuta() {
 
   return {
     rutas, ruta, rutaId, setRutaId, paradas,
-    loading, error, reload: cargarRutas,
+    estadoParadas, loading, error,
+    reload: () => { cargarRutas(); setVuelta(v => v + 1) },
     aplicarRegistro,
   }
 }

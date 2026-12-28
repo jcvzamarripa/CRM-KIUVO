@@ -75,7 +75,7 @@ function useFieldDay(dateStr) {
         .order('due_date', { ascending: true }),
       // Una ruta se camina en varios días: cuenta mientras siga abierta, no solo el día de su fecha
       supabase.from('v_rutas').select('id, seller_id, titulo, fecha, status, sector_code, turno, paradas, hechas, reserva')
-        .lte('fecha', dateStr).neq('status', 'cancelada').not('seller_id', 'is', null)
+        .neq('status', 'cancelada').not('seller_id', 'is', null)
         .or(`fecha.eq.${dateStr},status.in.(pendiente,en_curso)`),
       supabase.from('v_kpis_ruta').select('*')
         .gte('fin', localDateStr(addDays(-30, new Date(from)))),
@@ -110,7 +110,9 @@ function useFieldDay(dateStr) {
     const tocadas = new Set((tiemposRes.data || [])
       .filter(t => localDateStr(new Date(t.inicio)) <= dateStr && localDateStr(new Date(t.fin)) >= dateStr).map(t => t.route_id))
     // En un día pasado solo valen las de esa fecha o las que se caminaron ese día
-    const rutas = (rutasRes.data || []).filter(r => esHoy || r.fecha === dateStr || tocadas.has(r.id))
+    // y una con fecha de mañana cuenta hoy si ya la empezó: pueden llevar varias a la vez
+    const rutas = (rutasRes.data || []).filter(r => tocadas.has(r.id) || r.fecha === dateStr
+      || (esHoy && (r.fecha < dateStr || r.status === 'en_curso')))
     const sellerIds = (profilesRes.data || []).filter(p => p.role !== 'admin').map(p => p.id)
     const ultimos = Object.fromEntries(await Promise.all(sellerIds.map(id =>
       supabase.from('visits').select('created_at').eq('seller_id', id).eq('kind', 'visit').lt('created_at', to)
@@ -283,7 +285,7 @@ function SellerRow({ s, selected, onSelect }) {
           track={selected ? 'rgba(255,255,255,0.16)' : 'var(--bg-tertiary)'} />
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {s.rutas.map(r => <Pill key={r.titulo} tone={selected ? 'on-ink' : 'sky'} icon="navigation">{r.titulo} · {r.hechas}/{r.paradas}</Pill>)}
+        {s.rutas.map(r => <Pill key={r.id} tone={selected ? 'on-ink' : 'sky'} icon="navigation">{r.titulo} · {r.hechas}/{r.paradas}</Pill>)}
         {!s.rutas.some(r => !r.reserva) && <Pill tone="coral" icon="alert-triangle">Sin ruta asignada</Pill>}
         {s.ventas > 0 && <Pill tone="accent" icon="star">{s.ventas} venta{s.ventas > 1 ? 's' : ''}</Pill>}
         {s.citas > 0 && <Pill tone={selected ? 'on-ink' : undefined}>{s.citas} cita{s.citas > 1 ? 's' : ''}</Pill>}

@@ -516,7 +516,8 @@ function ReactivatorBanner({ inactiveCount = 0, onOpen }) {
 
 // ── La ruta de hoy ────────────────────────────────────────────────
 function RutaHoy({ onAbrir }) {
-  const { ruta, paradas } = useMiRuta()
+  const { ruta, rutas, paradas } = useMiRuta()
+  const otras = rutas.filter(r => r.id !== ruta?.id && r.status !== 'terminada' && !r.reserva).length
   if (!ruta || !paradas.length) return null
   const faltan = paradas.filter(p => p.status !== 'hecha').length
   return (
@@ -529,7 +530,7 @@ function RutaHoy({ onAbrir }) {
           {faltan === 0 ? 'Ruta terminada' : faltan === paradas.length ? 'Empezar mi ruta' : 'Seguir mi ruta'}
         </span>
         <span style={{ display: 'block', fontSize: 14, marginTop: 2 }}>
-          {ruta.sector_code} · {faltan === 0 ? `${paradas.length} puertas` : `faltan ${faltan} de ${paradas.length} puertas`}
+          {ruta.titulo} · {faltan === 0 ? `${paradas.length} puertas` : `faltan ${faltan} de ${paradas.length} puertas`}{otras > 0 ? ` · y ${otras} ruta${otras === 1 ? '' : 's'} más` : ''}
         </span>
       </span>
       <Icon name="chevron-right" size={22} />

@@ -5,7 +5,6 @@ import { Card, Pill, Button, Chip, Empty, Bone, Segmented, ProgressBar } from '.
 import RegistroVisita from './RegistroVisita'
 import { useMiRuta } from '../../hooks/useMiRuta'
 import { RESULTADOS, RESULTADO_POR_ID, pinHtml } from '../../lib/resultados'
-import { localDateStr, relativeDay } from '../../lib/dates'
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 const TURNOS = {
@@ -193,11 +192,51 @@ function MapaDeRuta({ paradas, onTocar, alto = '300px', miPos, destino }) {
   )
 }
 
+// ─── Mis rutas ────────────────────────────────────────────────────────────────
+// Puede traer varias abiertas y pasar de una a otra cuando quiera. Van a la
+// vista hasta arriba, con su nombre: escondidas o por fecha nadie las encontraba.
+const quedan = r => Math.max(0, Number(r.paradas) - Number(r.hechas))
+function MisRutas({ rutas, rutaId, onElegir }) {
+  const abiertas = rutas.filter(r => r.status !== 'terminada' || r.id === rutaId)
+  if (abiertas.length < 2) return null
+  const normales = abiertas.filter(r => !r.reserva)
+  const reservas = abiertas.filter(r => r.reserva)
+  return (
+    <div style={{ padding: '0 14px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ fontSize: 14, fontWeight: 600 }}>Tienes {abiertas.length} rutas · toca la que vas a trabajar</div>
+      {normales.map(r => {
+        const activa = r.id === rutaId
+        return (
+          <button key={r.id} type="button" aria-pressed={activa} onClick={() => onElegir(r.id)}
+            className={`k-card${activa ? ' k-card--accent' : ''}`}
+            style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', minHeight: 60 }}>
+            <Icon name={activa ? 'circle-check' : 'navigation'} size={22} />
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ display: 'block', fontSize: 15.5, fontWeight: 700 }}>{r.titulo}</span>
+              <span style={{ display: 'block', fontSize: 13, marginTop: 2, opacity: 0.8 }}>
+                {r.status === 'terminada' ? 'Terminada' : Number(r.hechas) > 0 ? `Faltan ${quedan(r)} de ${r.paradas} puertas` : `${r.paradas} puertas · sin empezar`}
+              </span>
+            </span>
+            <span style={{ fontSize: 13, fontWeight: 600 }}>{activa ? 'Aquí vas' : 'Abrir'}</span>
+          </button>
+        )
+      })}
+      {reservas.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {reservas.map(r => (
+            <Chip key={r.id} selected={r.id === rutaId} onClick={() => onElegir(r.id)}>{r.titulo} · {quedan(r)}</Chip>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─── Pantalla ─────────────────────────────────────────────────────────────────
 export default function RouteScreen({ onExtra }) {
   const {
     rutas, ruta, rutaId, setRutaId, paradas,
-    loading, error, reload, aplicarRegistro,
+    estadoParadas, loading, error, reload, aplicarRegistro,
   } = useMiRuta()
 
   const [abierta,     setAbierta]     = useState(null)   // parada abierta
@@ -237,14 +276,18 @@ export default function RouteScreen({ onExtra }) {
     (filtro === 'pendientes' && p.status !== 'hecha') ||
     (filtro === 'hechas'     && p.status === 'hecha'))
 
-  const otraRuta = rutas.find(r => r.id !== rutaId && r.status !== 'terminada' && r.fecha <= localDateStr())
+  const pendientesDe = rutas.filter(r => r.id !== rutaId && r.status !== 'terminada')
+  const otraRuta = pendientesDe.find(r => !r.reserva) || pendientesDe[0]
+  const elegirRuta = id => { setRutaId(id); setFiltro('pendientes'); setAbierta(null) }
   const hechas = paradas.filter(p => p.status === 'hecha').length
   const t = ruta && TURNOS[ruta.turno]
 
   // A dónde va ahora: la parada abierta si hay una, si no la siguiente
   // pendiente del recorrido.
   // Sigue desde la última puerta que tocó, no desde el principio de la ruta.
-  const [ultima, setUltima] = useState(0)
+  // Una por ruta: al ir y venir entre dos, cada una sigue donde se quedó.
+  const [ultimas, setUltimas] = useState({})
+  const ultima = ultimas[rutaId] || 0
   const pendientes = paradas.filter(p => p.status !== 'hecha')
   const trasDe = (orden, menos) => {
     const quedan = pendientes.filter(p => p.id !== menos)
@@ -291,6 +334,8 @@ export default function RouteScreen({ onExtra }) {
         </div>
       ) : (
         <>
+          <MisRutas rutas={rutas} rutaId={rutaId} onElegir={elegirRuta} />
+
           {/* El mapa: sin esto la lista son nombres sueltos y el vendedor
               no sabe por dónde empezar ni hacia dónde seguir */}
           <div style={{ padding: '0 14px 12px' }}>
@@ -350,17 +395,6 @@ export default function RouteScreen({ onExtra }) {
             </Card>
           </div>
 
-          {/* Si trae más de una ruta, poder cambiar de día */}
-          {rutas.length > 1 && (
-            <div style={{ padding: '12px 14px 0', display: 'flex', gap: 8, overflowX: 'auto' }}>
-              {rutas.map(r => (
-                <Chip key={r.id} selected={r.id === rutaId} onClick={() => setRutaId(r.id)}>
-                  {r.reserva ? r.titulo : relativeDay(r.fecha)}{r.reserva && r.fecha !== localDateStr() ? ` · ${relativeDay(r.fecha).toLowerCase()}` : ''}
-                </Chip>
-              ))}
-            </div>
-          )}
-
           <div style={{ padding: '12px 14px 4px' }}>
             <Segmented
               size="lg" surface
@@ -384,12 +418,19 @@ export default function RouteScreen({ onExtra }) {
 
           {/* Las paradas, en orden de caminata */}
           <div style={{ padding: '8px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {visibles.length === 0 ? (
+            {estadoParadas === 'cargando' ? (
+              [0, 1, 2].map(i => <Bone key={i} h={72} r="var(--r-md)" />)
+            ) : estadoParadas === 'error' ? (
+              <Empty icon="alert-triangle">
+                No se pudieron bajar las puertas de esta ruta. Revisa tu señal.
+                <div style={{ marginTop: 14 }}><Button onClick={reload}>Intentar de nuevo</Button></div>
+              </Empty>
+            ) : visibles.length === 0 ? (
               <Empty icon="circle-check">
                 {filtro === 'pendientes' ? '¡Terminaste esta ruta!' : 'Nada que mostrar aquí'}
                 {filtro === 'pendientes' && otraRuta && (
                   <div style={{ marginTop: 14 }}>
-                    <Button onClick={() => setRutaId(otraRuta.id)}>{otraRuta.titulo} · {otraRuta.paradas - otraRuta.hechas} por tocar</Button>
+                    <Button onClick={() => elegirRuta(otraRuta.id)}>{otraRuta.titulo} · {quedan(otraRuta)} por tocar</Button>
                   </div>
                 )}
               </Empty>
@@ -497,7 +538,7 @@ export default function RouteScreen({ onExtra }) {
             siguiente={otra}
             onCerrar={() => setAbierta(null)}
             onSiguiente={() => setAbierta(otra)}
-            onRegistrada={(id, cambios) => { setUltima(parada.orden); aplicarRegistro(id, cambios) }}
+            onRegistrada={(id, cambios) => { setUltimas(u => ({ ...u, [rutaId]: parada.orden })); aplicarRegistro(id, cambios) }}
           />
         )
       })()}
