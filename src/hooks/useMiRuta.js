@@ -3,11 +3,6 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { getQueue } from '../lib/offlineQueue'
 
-const hoy = () => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
 // Última ruta vista, para poder trabajarla sin señal
 const CACHE = 'kiuvo_mi_ruta'
 function leerCache(userId) {
@@ -32,19 +27,17 @@ function guardarCache(userId, cambio) {
  * La ruta del vendedor que está usando la app.
  *
  * No filtra por vendedor: las reglas de la base ya hacen que cada quien
- * vea solo las suyas. Si el día de hoy no tiene ruta, agarra la pendiente
- * más próxima — el vendedor que se atrasó un día sigue teniendo trabajo
- * en lugar de una pantalla vacía.
+ * vea solo las suyas. La fecha no manda: el vendedor escoge cuál trabaja,
+ * y puede llevar varias abiertas.
  */
 export function useMiRuta() {
   const { user } = useAuth()
   const userId = user?.id
   const [rutas,    setRutas]    = useState([])
   const [rutaId,   ponerRuta]   = useState(null)
-  // Puede llevar varias rutas a la vez: la que abrió a mano se recuerda todo el
-  // día, aunque cambie de pantalla o cierre la app
+  // La que abrió a mano se recuerda hasta que la termine, aunque cierre la app
   const setRutaId = useCallback(id => {
-    guardarCache(userId, () => ({ elegida: { id, dia: hoy() } }))
+    guardarCache(userId, () => ({ elegida: id }))
     ponerRuta(id)
   }, [userId])
   const [paradas,  setParadas]  = useState([])
@@ -52,24 +45,17 @@ export function useMiRuta() {
   const [loading,  setLoading]  = useState(true)
   const [error,    setError]    = useState(null)
 
-  // La de hoy; si no hay, la primera que siga pendiente
+  // La que escogió; si no ha escogido, la que ya empezó
   const mostrar = useCallback(lista => {
     setRutas(lista)
-    const d = hoy()
-    const guardada = leerCache(userId).elegida
-    const aMano = guardada?.dia === d ? guardada.id : null
+    const aMano = leerCache(userId).elegida
+    const abiertas = lista.filter(r => r.status !== 'terminada')
     const elegida =
-      lista.find(r => r.id === aMano && r.status !== 'terminada') ||
-      lista.find(r => r.fecha === d && r.status !== 'terminada' && !r.reserva) ||
-      lista.find(r => r.fecha === d && r.status !== 'terminada') ||
-      lista.find(r => r.status !== 'terminada') ||
-      lista[0]
-    // Se queda en la que está solo si es la de hoy o la abrió a mano: con el
-    // teléfono abierto desde ayer, en la mañana debe cambiar sola.
-    ponerRuta(prev => {
-      const actual = lista.find(r => r.id === prev)
-      return actual && (actual.fecha === d || actual.id === aMano) ? prev : elegida?.id || null
-    })
+      abiertas.find(r => r.id === aMano) ||
+      abiertas.find(r => r.status === 'en_curso' && !r.reserva) ||
+      abiertas.find(r => !r.reserva) ||
+      abiertas[0] || lista[0]
+    ponerRuta(prev => (lista.some(r => r.id === prev) ? prev : elegida?.id || null))
   }, [userId])
 
   const cargarRutas = useCallback(async () => {

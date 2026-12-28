@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
-import { localDateStr, addDays } from '../lib/dates'
+import { localDateStr } from '../lib/dates'
 
 /**
  * Zonas y sectores de cambaceo, con su polígono listo para dibujar.
@@ -103,18 +103,6 @@ export function useTerritory() {
     return { resumen: data || [] }
   }, [])
 
-  /** Primer día, de mañana en adelante (hoy solo si se elige a mano), en que ese vendedor no tiene ruta. Domingos no. */
-  const primerDiaLibre = useCallback(async sellerId => {
-    const { data } = await supabase
-      .from('routes').select('date')
-      .eq('seller_id', sellerId).in('status', ['pendiente', 'en_curso'])
-      .gte('date', localDateStr())
-    const ocupados = new Set((data || []).map(r => r.date))
-    let d = addDays(1)
-    while (d.getDay() === 0 || ocupados.has(localDateStr(d))) d = addDays(1, d)
-    return localDateStr(d)
-  }, [])
-
   /** Asigna (o libera, con sellerId null) una ruta a un vendedor. */
   const asignarRuta = useCallback(async (routeId, sellerId, fecha) => {
     if (!isSupabaseConfigured) return { error: 'Sin conexión a Supabase' }
@@ -154,7 +142,7 @@ export function useTerritory() {
 
   return {
     zonas, sectores, loading, error, reload: load, asignarSector,
-    cargarNegocios, cargarRutas, cargarParadas, generarRutas, asignarRuta, primerDiaLibre, marcarCompleto,
+    cargarNegocios, cargarRutas, cargarParadas, generarRutas, asignarRuta, marcarCompleto,
   }
 }
 

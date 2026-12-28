@@ -248,7 +248,7 @@ function Avance({ visitados, objetivo }) {
 export default function TerritoryView() {
   const {
     zonas, sectores, loading, error, reload, asignarSector,
-    cargarNegocios, cargarRutas, cargarParadas, generarRutas, asignarRuta, primerDiaLibre, marcarCompleto,
+    cargarNegocios, cargarRutas, cargarParadas, generarRutas, asignarRuta, marcarCompleto,
   } = useTerritory()
   const { sellers } = useSellers()
   const enCampo = sellers.filter(s => s.enCampo)
@@ -365,11 +365,11 @@ export default function TerritoryView() {
     setAviso(err ? { tipo: 'error', texto: err } : null)
   }
 
-  async function handleAsignarRuta(r, sellerId, dia) {
+  async function handleAsignarRuta(r, sellerId) {
     setGuardando(r.id)
-    // Cada ruta cae en el siguiente día libre de ese vendedor: la primera que
-    // le asignas es la de mañana, la segunda la del día después
-    const fecha = dia || (sellerId ? await primerDiaLibre(sellerId) : r.fecha)
+    // Sin día: le aparece de inmediato y el vendedor escoge cuál trabaja.
+    // La fecha solo guarda cuándo se le asignó.
+    const fecha = sellerId ? localDateStr() : r.fecha
     const { error: err } = await asignarRuta(r.id, sellerId, fecha)
     setGuardando(null)
     if (err) { setAviso({ texto: err }); return }
@@ -651,12 +651,9 @@ export default function TerritoryView() {
                             <b style={{ fontSize: 14 }}>{r.titulo}</b>
                             {t && <Pill tone={t.tone}>{t.label}</Pill>}
                             <Pill>{r.paradas} puertas</Pill>
-                            {v && r.fecha < localDateStr() && Number(r.hechas) < Number(r.paradas) && r.status !== 'terminada' && (
-                              <Pill tone="coral" icon="clock">Atrasada · era del {relativeDay(r.fecha).toLowerCase()}</Pill>
-                            )}
                           </span>
                           <span style={{ display: 'block', fontSize: 12.5, color: 'var(--fg-secondary)', marginTop: 4 }}>
-                            {v ? `${v.name} · ${relativeDay(r.fecha).toLowerCase()}` : 'Sin vendedor'}
+                            {v ? v.name : 'Sin vendedor'}
                             {' · '}{(r.metros / 1000).toFixed(1)} km · {r.calles} calles
                           </span>
                           <Avance visitados={r.hechas} objetivo={r.paradas} />
@@ -668,11 +665,8 @@ export default function TerritoryView() {
                       {/* El vendedor se asigna a la RUTA, no al sector: así
                           caben dos personas en el mismo sector el mismo día */}
                       <div className="tv-assign">
-                        {/* Sin vendedor no hay fecha: se pone sola en su próximo día libre */}
+                        {/* Puede llevar varias a la vez; él escoge cuál trabaja */}
                         {!v && <span style={{ fontSize: 12.5, color: 'var(--fg-secondary)' }}>¿Quién la hace?</span>}
-                        {v && <input type="date" className="k-input k-input--sm k-input--pill" aria-label="Día de la ruta"
-                          value={r.fecha < localDateStr() ? localDateStr() : r.fecha} min={localDateStr()} style={{ width: 'auto' }}
-                          onChange={e => e.target.value && handleAsignarRuta(r, r.seller_id, e.target.value)} />}
                         {sellers.filter(sv => sv.enCampo || sv.id === r.seller_id).map(sv => (
                           <Button
                             key={sv.id}

@@ -13,9 +13,6 @@ const TURNOS = {
   noche:  { label: 'Noche',  tone: 'lilac' },
 }
 
-const fechaLarga = f => new Date(f + 'T12:00:00')
-  .toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })
-
 /** Metros en línea recta entre dos puntos (fórmula del semiverseno). */
 function metrosEntre(a, b) {
   if (!a || !b || a.lat == null || b.lat == null) return null
@@ -314,11 +311,6 @@ export default function RouteScreen({ onExtra }) {
       {/* Encabezado */}
       <div style={{ padding: '16px 14px 8px' }}>
         <div className="k-h1">Mi ruta</div>
-        {ruta && (
-          <div style={{ fontSize: 13.5, color: 'var(--fg-secondary)', marginTop: 4 }}>
-            {fechaLarga(ruta.fecha)}
-          </div>
-        )}
       </div>
 
       {loading ? (
