@@ -129,7 +129,7 @@ export function useMiRuta() {
           .filter(i => i.type === 'PARADA')
           .map(i => [i.payload.payload.stop_id, i.payload.payload]))
         const lista = (err ? guardadas : data || []).map(p => enCola[p.id]
-          ? { ...p, status: 'hecha', outcome: enCola[p.id].outcome, visit_id: enCola[p.id].visit_id }
+          ? { ...p, status: 'hecha', outcome: enCola[p.id].outcome, visit_id: enCola[p.id].visit_id, nombre: enCola[p.id].nombre_nuevo || p.nombre }
           : p)
         setParadas(lista)
         setEstadoParadas('ok')

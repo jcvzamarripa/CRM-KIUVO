@@ -28,6 +28,10 @@ const BOTON = { venta: 'Guardar y anotar la venta', cotizacion: 'Guardar y cotiz
 const comoLlegar = l => l.lat == null ? null
   : `https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lng}&travelmode=walking&dir_action=navigate`
 
+// La ficha del negocio en Google Maps: si sigue abierto, sus fotos y su horario
+const verEnGoogle = (l, nombre) => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(
+  [nombre, [l.calle, l.numero].filter(Boolean).join(' '), l.colonia, 'Aguascalientes'].filter(Boolean).join(', '))
+
 // Lo capturado en una puerta se queda aunque se cierre la hoja sin guardar
 // (un jalón de más, una llamada): al volver a abrirla sigue donde iba.
 const borradores = new Map()
@@ -105,6 +109,17 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   const [error,    setError]    = useState('')
   const [result,   setResult]   = useState(null)
   const [abre,     setAbre]     = useState(previo?.abre || null)
+  // El local cambió de negocio: null = no; texto = cómo se llama ahora
+  const [otro, setOtro] = useState(previo?.otro ?? null)
+  const puedeCambiar = !!lugar.business_id && !lugar.prospect_id && !lugar.nuevo && !corrige
+  const nombre = otro?.trim() || lugar.nombre
+  function esOtro() {
+    setOtro('')
+    // Teléfono y contacto eran del negocio anterior
+    setTelefono(''); setContacto('')
+    if (abre === 'no_existe') { setAbre(null); setOutcome(null) }
+  }
+  function noEsOtro() { setOtro(null); setTelefono(lugar.telefono || ''); setContacto(lugar.contacto || '') }
   const urlRef = useRef(null)
   const llegadaRef = useRef(previo?.llegada || null)   // la primera foto marca la llegada: de ahí sale el tiempo de ruta
   const detalleRef = useRef(null)
@@ -147,12 +162,15 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   }, [nombreQ, lat, lng])
   useEffect(() => {
     if (corrige || lugar.otra || guardadaRef.current) return
-    if (!photo && !outcome && !nota.trim() && !(lugar.nuevo && lugar.nombre.trim())) return
+    if (!photo && !outcome && !nota.trim() && otro == null && !(lugar.nuevo && lugar.nombre.trim())) {
+      if (!previo?.blob) borradores.delete(claveDe(lugar))   // canceló el cambio de nombre: no queda nada que guardar
+      return
+    }
     borradores.set(claveDe(lugar), {
       hora0: previo?.hora0 || Date.now(), visitId, negocioId, nombre: lugar.nuevo ? lugar.nombre : null, blob: photo?.blob || previo?.blob || null,
-      llegada: llegadaRef.current, outcome, motivo, fecha, hora, contacto, telefono, nota, abre,
+      llegada: llegadaRef.current, outcome, motivo, fecha, hora, contacto, telefono, nota, abre, otro,
     })
-  }, [photo, outcome, motivo, fecha, hora, contacto, telefono, nota, abre, lugar.nombre])
+  }, [photo, outcome, motivo, fecha, hora, contacto, telefono, nota, abre, otro, lugar.nombre])
 
   // Mientras afina la lectura propia sirve la que ya traía la pantalla anterior
   const gps = gpsLeido.status !== 'ok' && lugar.miPos
@@ -193,6 +211,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
 
   const falta = []
   if (lugar.nuevo && lugar.nombre.trim().length < 2) falta.push('escribe el nombre')
+  if (otro != null && otro.trim().length < 2) falta.push('escribe el nombre nuevo')
   if (!corrige && !photo) falta.push('toma la foto')
   if (!outcome) falta.push('elige qué sigue')
   if (outcome === 'no_interesa' && !motivo) falta.push('indica el motivo')
@@ -212,6 +231,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
       prospect_id: lugar.prospect_id || null,
       business_id: lugar.business_id || null,
       nombre:      (lugar.nombre || '').trim(),
+      nombre_nuevo: otro?.trim() || null,
       negocio_id:  negocioId,
       visit_id:    visitId,
       outcome,
@@ -258,8 +278,10 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
       visit_id: res.visit_id || visitId,
       photo_path: res.photo_path || lugar.photo_path || null,
       prospect_id: res.prospect_id || lugar.prospect_id || null,
-      contacto: contacto.trim(), telefono: telefono.trim() || lugar.telefono,
+      contacto: contacto.trim(), telefono: telefono.trim() || (otro ? null : lugar.telefono),
+      ...(otro && { nombre, giro: null }),
     })
+    if (otro) onNombre(nombre)
     setEnviando(false)
     if (abreCotizar && !corrige) { irACotizar(res.prospect_id || null, outcome === 'venta'); return }
     setResult(res)
@@ -282,7 +304,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
           {siguiente ? `Siguiente: ${siguiente.nombre}` : 'Continuar'}
         </Button>
       }>
-        <ResultView result={corrige ? { offline: result.offline, titulo: 'Corrección guardada' } : result} isVisit={!corrige} prospect={{ name: lugar.nombre }} />
+        <ResultView result={corrige ? { offline: result.offline, titulo: 'Corrección guardada' } : result} isVisit={!corrige} prospect={{ name: nombre }} />
         <div style={{ textAlign: 'center', fontSize: 16, marginTop: 6 }}>
           {texto}
           {r.etapa && <><br /><span style={{ color: 'var(--fg-secondary)' }}>En tu embudo: {r.etapa}</span></>}
@@ -297,7 +319,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
   const mapa = comoLlegar(lugar)
 
   return (
-    <Sheet full title={lugar.nuevo ? 'Negocio fuera de ruta' : lugar.orden ? `${lugar.orden}. ${lugar.nombre}` : lugar.nombre} onClose={onCerrar} footer={editando ? (
+    <Sheet full title={lugar.nuevo ? 'Negocio fuera de ruta' : lugar.orden ? `${lugar.orden}. ${nombre}` : nombre} onClose={onCerrar} footer={editando ? (
       <>
         {error && <div style={{ fontSize: 14, color: 'var(--coral-fg)', textAlign: 'center', marginBottom: 10 }}>{error}</div>}
         {falta.length > 0 && (
@@ -343,7 +365,7 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
       <div style={{ fontSize: 15, color: 'var(--fg-secondary)' }}>
         {[direccion, lugar.colonia].filter(Boolean).join(', ') || 'Se guarda con tu ubicación actual'}
       </div>
-      {lugar.giro && <div style={{ fontSize: 13, color: 'var(--fg-tertiary)', marginTop: 4 }}>{lugar.giro}</div>}
+      {lugar.giro && otro == null && <div style={{ fontSize: 13, color: 'var(--fg-tertiary)', marginTop: 4 }}>{lugar.giro}</div>}
       {/^(51|101|251)/.test(lugar.tamano || '') && (
         <div style={{ marginTop: 10 }}><Pill tone="lilac" icon="building-store">Empresa grande · {lugar.tamano}</Pill></div>
       )}
@@ -354,7 +376,13 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
             Cómo llegar{dist != null ? ` · ${fmtDistance(dist)}` : ''}
           </Button>
         )}
-        {lugar.telefono && (
+        {!lugar.nuevo && (
+          <Button variant="soft" size="sm" icon="map-pin" onClick={() => window.open(verEnGoogle(lugar, nombre), '_blank', 'noopener')}>Ver en Google</Button>
+        )}
+        {puedeCambiar && otro == null && (
+          <Button variant="soft" size="sm" icon="building-store" onClick={esOtro}>Ahora es otro negocio</Button>
+        )}
+        {lugar.telefono && otro == null && (
           <Button variant="soft" size="sm" icon="phone" onClick={() => { window.location.href = `tel:${lugar.telefono}` }}>Llamar</Button>
         )}
         {telefono10(lugar.telefono) && lugar.prospect_id && (
@@ -362,6 +390,19 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
             onClick={() => window.open(`https://wa.me/52${telefono10(lugar.telefono)}`, '_blank')}>WhatsApp</Button>
         )}
       </div>
+
+      {otro != null && (
+        <div style={{ marginBottom: 20 }}>
+          <Label>¿Cómo se llama ahora?</Label>
+          <input className="k-input" autoFocus={!otro} enterKeyHint="done" autoCapitalize="words"
+            placeholder="Nombre del negocio nuevo" value={otro} onChange={e => setOtro(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }} style={{ fontSize: 18, fontWeight: 600 }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 }}>
+            <span style={{ flex: 1, fontSize: 13, color: 'var(--fg-secondary)' }}>Antes: {lugar.nombre}. Regístralo como cualquier puerta.</span>
+            <Button variant="soft" size="sm" onClick={noEsOtro}>Cancelar</Button>
+          </div>
+        </div>
+      )}
 
       {!editando ? (
         <>
@@ -435,8 +476,13 @@ function Formulario({ lugar, siguiente, onCerrar, onRegistrada, onSiguiente, onC
               <>
                 <Label>¿Cuándo abre?</Label>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 22 }}>
-                  {ABRE.map(a => <Chip key={a.id} selected={abre === a.id} onClick={() => setAbre(a.id)}>{a.label}</Chip>)}
+                  {ABRE.filter(a => otro == null || a.id !== 'no_existe').map(a => <Chip key={a.id} selected={abre === a.id} onClick={() => setAbre(a.id)}>{a.label}</Chip>)}
                 </div>
+                {abre === 'no_existe' && puedeCambiar && (
+                  <div style={{ marginBottom: 22 }}>
+                    <Button block variant="accent" icon="building-store" onClick={esOtro}>Hay otro negocio en ese local</Button>
+                  </div>
+                )}
               </>
             )}
 
