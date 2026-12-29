@@ -5,6 +5,7 @@ import { Card, Pill, Empty, Bone } from '../ui'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import { RESULTADO_POR_ID, RESULTADO_DE_ETAPA, pinHtml } from '../../lib/resultados'
+import { separarEncimados } from '../../lib/geo'
 import { siguientePaso, porFecha } from '../../lib/siguiente'
 
 const DEFAULT_CENTER = [21.8818, -102.2916]
@@ -15,6 +16,7 @@ function MapView({ prospects, routeProspects }) {
   const containerRef = useRef(null)
   const mapRef       = useRef(null)
   const LfRef        = useRef(null)
+  const encuadreRef = useRef('')
   const layersRef    = useRef([])   // all added layers (markers + polyline)
   const [mapReady,   setMapReady]   = useState(false)
 
@@ -26,14 +28,14 @@ function MapView({ prospects, routeProspects }) {
       LfRef.current = Lf
 
       const map = Lf.map(containerRef.current, {
-        center: DEFAULT_CENTER, zoom: 12,
+        center: DEFAULT_CENTER, zoom: 12, maxZoom: 21,
         zoomControl: true, attributionControl: true,
       })
       mapRef.current = map
 
       Lf.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-        maxZoom: 19,
+        maxNativeZoom: 19, maxZoom: 21,   // más allá de 19 se estira el último mosaico
       }).addTo(map)
 
       // Re-measure after layout settles (fixes blank map in scroll containers)
@@ -70,14 +72,14 @@ function MapView({ prospects, routeProspects }) {
     }
 
     // Prospect pins
-    prospects.forEach(pin => {
+    separarEncimados(prospects).forEach(({ p: pin, pos }) => {
       const s = STAGE_BY_ID[pin.stage_id] ?? STAGE_BY_ID['prospeccion']
       const icon = Lf.divIcon({
         className: '',
         html: pinHtml(RESULTADO_DE_ETAPA[pin.stage_id], { fondo: s.color, size: 32 }),
         iconSize: [32, 32], iconAnchor: [16, 16], popupAnchor: [0, -18],
       })
-      const marker = Lf.marker([pin.lat, pin.lng], { icon }).addTo(map)
+      const marker = Lf.marker(pos, { icon }).addTo(map)
       const popup = document.createElement('div')
       popup.style.cssText = 'font-family:Inter,sans-serif;min-width:170px'
       const pName = document.createElement('div')
@@ -95,6 +97,10 @@ function MapView({ prospects, routeProspects }) {
     })
 
     // Fit all pins in view
+    // Solo si cambió la lista: al actualizarse no debe perder el zoom
+    const cual = prospects.map(p => p.id).join()
+    if (encuadreRef.current === cual) return
+    encuadreRef.current = cual
     const bounds = Lf.latLngBounds(prospects.map(p => [p.lat, p.lng]))
     map.fitBounds(bounds, { padding: [40, 40], maxZoom: 14 })
 

@@ -58,3 +58,25 @@ export function fmtDistance(m) {
   if (m == null) return ''
   return m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`
 }
+
+/**
+ * El DENUE pone varios negocios de una plaza en el mismo punto: por más zoom
+ * que se haga, un pin tapa al otro. Los que están a menos de 2 m se abren en
+ * circulito. Solo cambia dónde se dibujan (pos), no su ubicación real.
+ */
+export function separarEncimados(lista) {
+  const grupos = []
+  for (const p of lista) {
+    const lat = Number(p.lat), lng = Number(p.lng)
+    const mLng = 111320 * Math.cos(lat * Math.PI / 180)
+    const g = grupos.find(x => Math.hypot((x.lat - lat) * 111320, (x.lng - lng) * mLng) < 2)
+    if (g) g.items.push(p); else grupos.push({ lat, lng, mLng, items: [p] })
+  }
+  return grupos.flatMap(g => g.items.map((p, i) => {
+    if (g.items.length === 1) return { p, pos: [g.lat, g.lng] }
+    const n = g.items.length
+    const radio = Math.max(2, n * 0.45)          // metros: a máximo zoom caben sin tocarse
+    const a = (2 * Math.PI * i) / n - Math.PI / 2
+    return { p, pos: [g.lat - Math.sin(a) * radio / 111320, g.lng + Math.cos(a) * radio / g.mLng] }
+  }))
+}

@@ -5,6 +5,7 @@ import { Card, Pill, Button, Chip, Empty, Bone, Segmented, ProgressBar } from '.
 import RegistroVisita from './RegistroVisita'
 import { useMiRuta } from '../../hooks/useMiRuta'
 import { RESULTADOS, RESULTADO_POR_ID, pinHtml } from '../../lib/resultados'
+import { separarEncimados } from '../../lib/geo'
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 const TURNOS = {
@@ -46,6 +47,7 @@ function MapaDeRuta({ paradas, onTocar, alto = '300px', miPos, destino }) {
   const LfRef    = useRef(null)
   const capasRef = useRef([])
   const yoRef    = useRef([])
+  const encuadreRef = useRef('')     // la ruta que ya se encuadró
   const [listo, setListo] = useState(false)
 
   useEffect(() => {
@@ -64,10 +66,18 @@ function MapaDeRuta({ paradas, onTocar, alto = '300px', miPos, destino }) {
       LfRef.current = Lf
       const map = Lf.map(contRef.current, {
         center: [21.88, -102.29], zoom: 15,
+        maxZoom: 21,
         zoomControl: false, attributionControl: false,
       })
       mapRef.current = map
-      Lf.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map)
+      // OpenStreetMap solo dibuja hasta el nivel 19. maxNativeZoom le dice
+      // "no pidas mosaicos más allá de 19", y maxZoom deja seguir
+      // acercando hasta 21 estirando el último mosaico. Se ve más borroso,
+      // pero separa negocios que a 19 quedaban uno encima de otro.
+      Lf.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxNativeZoom: 19,
+        maxZoom: 21,
+      }).addTo(map)
       // El contenedor acaba de nacer dentro de un flex; hay que remedir
       setTimeout(() => map.invalidateSize(), 150)
       setTimeout(() => map.invalidateSize(), 600)
@@ -96,8 +106,8 @@ function MapaDeRuta({ paradas, onTocar, alto = '300px', miPos, destino }) {
     }).addTo(map)
     capasRef.current.push(linea)
 
-    puntos.forEach(p => {
-      const m = Lf.marker([p.lat, p.lng], {
+    separarEncimados(puntos).forEach(({ p, pos }) => {
+      const m = Lf.marker(pos, {
         icon: Lf.divIcon({
           className: '',
           html: p.status === 'hecha'
@@ -111,6 +121,10 @@ function MapaDeRuta({ paradas, onTocar, alto = '300px', miPos, destino }) {
       capasRef.current.push(m)
     })
 
+    // Solo al abrir otra ruta: al registrar una puerta se queda el zoom que traía
+    const cual = puntos.map(p => p.id).join()
+    if (encuadreRef.current === cual) return
+    encuadreRef.current = cual
     map.fitBounds(linea.getBounds(), { padding: [34, 34], maxZoom: 17 })
   }, [paradas, listo, onTocar])
 
@@ -162,7 +176,7 @@ function MapaDeRuta({ paradas, onTocar, alto = '300px', miPos, destino }) {
   function centrarEnMi() {
     const map = mapRef.current
     if (!map || !miPos) return
-    map.setView([miPos.lat, miPos.lng], 17)
+    map.setView([miPos.lat, miPos.lng], Math.max(map.getZoom(), 17))
   }
 
   return (
